@@ -17,7 +17,7 @@ options = mp.tasks.vision.HandLandmarkerOptions(
 )
 
 with mp_hands.create_from_options(options) as Hands:
-    image = cv2.imread("Elem_Prueba\\prueba_2.jpg")
+    image = cv2.imread("Elem_Prueba/prueba_2.jpg")
     height, width, _ = image.shape
     imgage = cv2.flip(image, 1)
 

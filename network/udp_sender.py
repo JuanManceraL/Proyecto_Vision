@@ -2,8 +2,10 @@ import socket
 import json
 from typing import Any, Dict
 
+import config
+
 class UDPSender:
-    def __init__(self, ip: str = "127.0.0.1", port: int = 5052):
+    def __init__(self, ip: str = config.UDP_IP, port: int = config.UDP_PORT):
         self.address = (ip, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 

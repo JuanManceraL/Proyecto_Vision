@@ -10,7 +10,7 @@ options = mp.tasks.vision.FaceDetectorOptions(
 )
 
 with mp_face_detection.create_from_options(options) as face_detection:
-    image = cv2.imread("Elem_Prueba\\prueba_2.jpg")
+    image = cv2.imread("Elem_Prueba/prueba_2.jpg")
     height, width, _ = image.shape
     image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)

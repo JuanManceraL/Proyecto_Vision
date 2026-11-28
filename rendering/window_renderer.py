@@ -1,7 +1,10 @@
 import cv2
 import numpy as np
 
-def renderizar_ventana(img, x, y, z, ancho_pantalla_cm=34.0, alto_pantalla_cm=19.0, profundidad_cm=50.0, res_salida=(1280, 720)):
+import config
+
+def renderizar_ventana(img, x, y, z, ancho_pantalla_cm=config.ANCHO_PANTALLA_CM, alto_pantalla_cm=config.ALTO_PANTALLA_CM,
+                       profundidad_cm=config.PROFUNDIDAD_ESCENA_CM, res_salida=config.RES_SALIDA):
     h_img, w_img = img.shape[:2]
     z = max(z, 5.0)
 

@@ -1,14 +1,15 @@
 import math
 from typing import Tuple
+import config
 from detectors.face_detector import FaceData
 
 def calcular_posicion_cabeza_cm(
     face: FaceData,
     ancho_frame: int,
     alto_frame: int,
-    constante_focal: float = 3500.0,
-    fov_h_grados: float = 65.0,
-    offset_cam_y_cm: float = 10.0
+    constante_focal: float = config.CONSTANTE_FOCAL,
+    fov_h_grados: float = config.FOV_H_GRADOS,
+    offset_cam_y_cm: float = config.OFFSET_CAM_Y_CM
 ) -> Tuple[float, float, float]:
     # Distancia en píxeles entre ojos para estimar Z
     px0, py0 = face.ojo_izq_norm[0] * ancho_frame, face.ojo_izq_norm[1] * alto_frame

@@ -2,3 +2,6 @@
 /proyecto_vision
 
 *.pyc
+__pycache__/
+.venv/
+venv/

@@ -14,7 +14,7 @@ options = vision.FaceDetectorOptions(
 with vision.FaceDetector.create_from_options(options) as detector:
     
     # 3. Cargar y preprocesar la imagen
-    mp_image = mp.Image.create_from_file('Elem_Prueba\\personas2.jpg')
+    mp_image = mp.Image.create_from_file('Elem_Prueba/personas2.jpg')
     
     # 4. Ejecutar la detección
     detection_result = detector.detect(mp_image)

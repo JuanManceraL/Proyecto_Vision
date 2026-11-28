@@ -4,6 +4,8 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
+import config
+
 @dataclass
 class FaceData:
     ojo_izq_norm: Tuple[float, float]
@@ -11,7 +13,7 @@ class FaceData:
     score: float
 
 class FaceTracker:
-    def __init__(self, model_path: str = 'blaze_face_short_range.tflite', min_confidence: float = 0.7):
+    def __init__(self, model_path: str = str(config.FACE_MODEL_PATH), min_confidence: float = config.FACE_MIN_CONFIDENCE):
         base_options = python.BaseOptions(model_asset_path=model_path)
         options = vision.FaceDetectorOptions(
             base_options=base_options,

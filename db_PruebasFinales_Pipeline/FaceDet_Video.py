@@ -111,9 +111,9 @@ options = vision.FaceDetectorOptions(
 
 # Abrir la cámara web (usa 'video.mp4' en lugar de 0 para un archivo)
 cap = cv2.VideoCapture(1)
-#cap = cv2.VideoCapture("Elem_Prueba\\video_mov.mp4")
+#cap = cv2.VideoCapture("Elem_Prueba/video_mov.mp4")
 # Cargar imagen del fondo
-imagen = cv2.imread("Elem_Prueba\\Escenario.jpg")
+imagen = cv2.imread("Elem_Prueba/Escenario.jpg")
 
 cv2.namedWindow("Ventana", cv2.WINDOW_NORMAL)
 #cv2.setWindowProperty("Ventana", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)

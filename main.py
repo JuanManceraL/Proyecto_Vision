@@ -7,8 +7,11 @@ import mediapipe as mp
 
 import config
 from detectors.face_detector import FaceTracker
+from detectors.head_pose_detector import HeadPoseTracker
 from processing.coordinates import calcular_posicion_cabeza_cm
+from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
 from rendering.window_renderer import renderizar_ventana
+from rendering.pose_overlay import dibujar_pose_cabeza
 from network.udp_sender import UDPSender
 
 
@@ -26,6 +29,12 @@ def parse_args():
                         help="Índice de cámara (ej. 0) o ruta a video (ej. Elem_Prueba/video_mov.mp4)")
     parser.add_argument("--render", action="store_true",
                         help="Muestra la ventana con el efecto de paralaje (renderizado en Python)")
+    parser.add_argument("--detector", choices=("landmarker", "blazeface"), default=config.DETECTOR,
+                        help="landmarker: posición y rotación; blazeface: solo posición")
+    parser.add_argument("--posicion", choices=("matriz", "ojos"), default=config.FUENTE_POSICION,
+                        help="Origen de x, y, z con landmarker")
+    parser.add_argument("--debug", action="store_true",
+                        help="Dibuja los ejes de la cabeza y los valores sobre el frame")
     return parser.parse_args()
 
 
@@ -43,8 +52,12 @@ def main():
             raise SystemExit(f"No se pudo cargar la imagen de escenario: {config.ESCENARIO_PATH}")
         cv2.namedWindow("Ventana", cv2.WINDOW_NORMAL)
 
-    face_tracker = FaceTracker(model_path=str(config.FACE_MODEL_PATH),
-                               min_confidence=config.FACE_MIN_CONFIDENCE)
+    if args.detector == "landmarker":
+        face_tracker = HeadPoseTracker(model_path=str(config.FACE_LANDMARKER_PATH),
+                                       min_confidence=config.FACE_MIN_CONFIDENCE)
+    else:
+        face_tracker = FaceTracker(model_path=str(config.FACE_MODEL_PATH),
+                                   min_confidence=config.FACE_MIN_CONFIDENCE)
     udp_sender = UDPSender(ip=config.UDP_IP, port=config.UDP_PORT)
 
     last_timestamp_ms = -1
@@ -70,17 +83,26 @@ def main():
             face_data = face_tracker.detect(mp_image, timestamp_ms)
 
             if face_data:
-                x, y, z = calcular_posicion_cabeza_cm(face_data, ancho, alto)
+                paquete = {"frame": frame_count}
+
+                if args.detector == "landmarker":
+                    yaw, pitch, roll = calcular_rotacion_cabeza(face_data.matriz)
+                    if args.posicion == "matriz":
+                        x, y, z = calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)
+                    else:
+                        x, y, z = calcular_posicion_cabeza_cm(face_data, ancho, alto, yaw_grados=yaw)
+                    paquete.update({"yaw": round(yaw, 3), "pitch": round(pitch, 3), "roll": round(roll, 3)})
+
+                    if args.debug:
+                        dibujar_pose_cabeza(frame, face_data, (x, y, z), (yaw, pitch, roll))
+                else:
+                    x, y, z = calcular_posicion_cabeza_cm(face_data, ancho, alto)
 
                 if imagen is not None:
                     cv2.imshow("Ventana", renderizar_ventana(imagen, x, y, z))
 
-                udp_sender.send({
-                    "frame": frame_count,
-                    "x": round(x, 3),
-                    "y": round(y, 3),
-                    "z": round(z, 3)
-                })
+                paquete.update({"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)})
+                udp_sender.send(paquete)
 
             frame_count += 1
 

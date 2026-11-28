@@ -1,20 +1,24 @@
 import math
-from typing import Tuple
+from typing import Tuple, Union
 import config
 from detectors.face_detector import FaceData
+from detectors.head_pose_detector import HeadPoseData
 
 def calcular_posicion_cabeza_cm(
-    face: FaceData,
+    face: Union[FaceData, HeadPoseData],
     ancho_frame: int,
     alto_frame: int,
     constante_focal: float = config.CONSTANTE_FOCAL,
     fov_h_grados: float = config.FOV_H_GRADOS,
-    offset_cam_y_cm: float = config.OFFSET_CAM_Y_CM
+    offset_cam_y_cm: float = config.OFFSET_CAM_Y_CM,
+    yaw_grados: float = 0.0
 ) -> Tuple[float, float, float]:
     # Distancia en píxeles entre ojos para estimar Z
     px0, py0 = face.ojo_izq_norm[0] * ancho_frame, face.ojo_izq_norm[1] * alto_frame
     px1, py1 = face.ojo_der_norm[0] * ancho_frame, face.ojo_der_norm[1] * alto_frame
     dist_ojos = max(math.dist((px0, py0), (px1, py1)), 1.0)  # Evita división por cero
+    # Al girar la cabeza la distancia aparente entre ojos se reduce en cos(yaw)
+    dist_ojos /= max(math.cos(math.radians(yaw_grados)), 0.5)
     posz = constante_focal / dist_ojos
 
     # Punto medio normalizado [0, 1]

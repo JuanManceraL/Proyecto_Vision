@@ -1,0 +1,34 @@
+import math
+from typing import Tuple
+from detectors.face_detector import FaceData
+
+def calcular_posicion_cabeza_cm(
+    face: FaceData,
+    ancho_frame: int,
+    alto_frame: int,
+    constante_focal: float = 3500.0,
+    fov_h_grados: float = 65.0,
+    offset_cam_y_cm: float = 10.0
+) -> Tuple[float, float, float]:
+    # Distancia en píxeles entre ojos para estimar Z
+    px0, py0 = face.ojo_izq_norm[0] * ancho_frame, face.ojo_izq_norm[1] * alto_frame
+    px1, py1 = face.ojo_der_norm[0] * ancho_frame, face.ojo_der_norm[1] * alto_frame
+    dist_ojos = max(math.dist((px0, py0), (px1, py1)), 1.0)  # Evita división por cero
+    posz = constante_focal / dist_ojos
+
+    # Punto medio normalizado [0, 1]
+    u = (face.ojo_izq_norm[0] + face.ojo_der_norm[0]) / 2.0
+    v = (face.ojo_izq_norm[1] + face.ojo_der_norm[1]) / 2.0
+
+    # Conversión a cm respecto al centro de la pantalla
+    dx = -u + 0.5
+    dy = -v + 1.0 #0.5 #dy = v - 0.5
+    aspecto_cam = ancho_frame / alto_frame
+
+    ancho_visible_cm = 2.0 * posz * math.tan(math.radians(fov_h_grados / 2.0))
+    alto_visible_cm = ancho_visible_cm / aspecto_cam
+
+    posx = dx * ancho_visible_cm
+    posy = (dy * alto_visible_cm) - offset_cam_y_cm
+
+    return posx, posy, posz

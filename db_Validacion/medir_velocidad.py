@@ -12,15 +12,17 @@ import config
 from main import preparar_piramide
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
-from processing.gestos import MotionGestureDetector
+from detectors.hand_shape_detector import HandShapeTracker
+from processing.gestos import MotionGestureDetector, asignar_formas
 
-def medir(video: str = "vid_manos.mp4", max_frames: int = 300):
+def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool = True):
     cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
     fps_video = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker = HeadPoseTracker(asincrono=config.MEDIAPIPE_ASINCRONO, intervalo=config.INTERVALO_MEDIAPIPE)
     head_flow, gestos = HeadFlowTracker(), MotionGestureDetector()
+    hand_tracker = HandShapeTracker() if con_manos else None
     piramide_ant = gradientes_ant = None
-    tiempos = {"lectura": [], "mediapipe": [], "piramide": [], "cabeza": [], "gestos": [], "total": []}
+    tiempos = {"lectura": [], "mediapipe": [], "piramide": [], "cabeza": [], "manos": [], "gestos": [], "total": []}
 
     for i in range(max_frames):
         inicio = time.perf_counter()
@@ -30,8 +32,8 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300):
         tiempos["lectura"].append(time.perf_counter() - inicio)
 
         t = time.perf_counter()
-        pose = pose_tracker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)),
-                                   int(i * 1000 / fps_video))
+        imagen_mp = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        pose = pose_tracker.detect(imagen_mp, int(i * 1000 / fps_video))
         tiempos["mediapipe"].append(time.perf_counter() - t)
 
         t = time.perf_counter()
@@ -44,8 +46,14 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300):
             flujo = head_flow.update(piramide_ant, gradientes_ant, piramide, gradientes, color)
             tiempos["cabeza"].append(time.perf_counter() - t)
             if flujo:
+                manos = []
+                if hand_tracker and (gestos.activo or gestos.formas):
+                    t = time.perf_counter()
+                    manos = hand_tracker.detect(imagen_mp, int(i * 1000 / fps_video))
+                    tiempos["manos"].append(time.perf_counter() - t)
+                formas = asignar_formas(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
                 t = time.perf_counter()
-                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px)
+                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, formas)
                 tiempos["gestos"].append(time.perf_counter() - t)
         elif pose:
             x0, y0, x1, y1 = pose.caja_norm
@@ -54,8 +62,12 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300):
         piramide_ant, gradientes_ant = piramide, gradientes
         tiempos["total"].append(time.perf_counter() - inicio)
 
+    pose_tracker.close()
+    if hand_tracker:
+        hand_tracker.close()
+
     total = 1000 * np.mean(tiempos["total"])
-    print(f"{video}, {len(tiempos['total'])} frames")
+    print(f"{video}, {len(tiempos['total'])} frames, Hand Landmarker {'sí' if con_manos else 'no'}")
     for etapa, valores in tiempos.items():
         if valores:
             ms = 1000 * np.mean(valores)
@@ -63,4 +75,6 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300):
     print(f"  => {1000 / total:.1f} FPS")
 
 if __name__ == "__main__":
-    medir(*sys.argv[1:2])
+    video = sys.argv[1] if len(sys.argv) > 1 else "vid_manos.mp4"
+    medir(video, con_manos=False)
+    medir(video, con_manos=True)

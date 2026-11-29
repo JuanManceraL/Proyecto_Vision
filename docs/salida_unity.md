@@ -11,11 +11,13 @@ Con `DETECTOR = "flujo"` (por defecto) o `"landmarker"`:
 {"frame": 200, "yaw": -4.39, "pitch": -1.776, "roll": 4.198, "x": -14.344, "y": 12.185, "z": 106.906}
 ```
 
-Con `"flujo"`, el frame en que termina un gesto incluye además `gestos`:
+Con `"flujo"`, el frame en que termina un gesto incluye además `gestos`, y mientras haya una mano junto a la cara
+se envía su forma en `manos`:
 
 ```json
 {"frame": 212, "yaw": -4.1, "pitch": -1.6, "roll": 4.0, "x": -14.1, "y": 12.0, "z": 106.2,
- "gestos": [{"mano": "derecha", "gesto": "saludo"}]}
+ "gestos": [{"mano": "derecha", "gesto": "saludo", "forma": "abierta"}],
+ "manos": [{"mano": "derecha", "forma": "abierta"}]}
 ```
 
 Si Face Landmarker no detecta la cara en un frame pero el seguimiento continúa, se envía la posición sin `yaw`, `pitch`, `roll`.
@@ -37,6 +39,9 @@ Con `DETECTOR = "blazeface"` (solo posición, formato anterior):
 | `roll` | grados | Inclinación. Positivo = inclina hacia su hombro izquierdo |
 | `gestos[].mano` | — | `derecha` o `izquierda` del usuario |
 | `gestos[].gesto` | — | `saludo`, `deslizar_derecha`, `deslizar_izquierda`, `deslizar_arriba`, `deslizar_abajo` (dirección desde el punto de vista del usuario) |
+| `gestos[].forma` | — | Forma más frecuente de la mano durante el gesto. Se omite si no se reconoció |
+| `manos[].mano` | — | `derecha` o `izquierda` del usuario |
+| `manos[].forma` | — | `abierta`, `cerrada`, `indice` (solo el índice) o `victoria` (índice y medio) |
 
 ## Uso en Unity
 
@@ -45,10 +50,13 @@ Tomando la pantalla como origen y la escena hacia `+Z`, el usuario queda en `-Z`
 
 ```csharp
 [System.Serializable]
-public class Gesto { public string mano, gesto; }
+public class Gesto { public string mano, gesto, forma; }
 
 [System.Serializable]
-public class PoseCabeza { public int frame; public float x, y, z, yaw, pitch, roll; public Gesto[] gestos; }
+public class Mano { public string mano, forma; }
+
+[System.Serializable]
+public class PoseCabeza { public int frame; public float x, y, z, yaw, pitch, roll; public Gesto[] gestos; public Mano[] manos; }
 
 var pose = JsonUtility.FromJson<PoseCabeza>(json);
 transform.localPosition = new Vector3(pose.x, pose.y, -pose.z) / 100f;  // cm -> m
@@ -65,6 +73,14 @@ Con `flujo`, Face Landmarker solo inicializa el seguimiento y da la rotación. L
 sobre la piel seguidas con Lucas-Kanade piramidal: la traslación da `x, y` y el cambio de escala da `z` (modelo pinhole).
 Los gestos salen del flujo óptico en dos ventanas a los lados de la cara.
 
+Mientras el flujo detecta una mano en movimiento, Hand Landmarker (en su propio hilo, 1 de cada `INTERVALO_MANOS`
+frames) da sus 21 puntos 3D. La forma se decide por qué dedos están estirados: un dedo lo está si su punta queda más
+lejos de la muñeca que su articulación media. Un saludo hecho con el puño cerrado se descarta.
+
+`z` combina el seguimiento con medidas de Face Landmarker: el flujo da el cambio de escala entre frames y la mediana
+de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` elige la medida: `matriz` (pose 3D) o
+`iris` (diámetro del iris de 11.7 mm).
+
 `FUENTE_POSICION` en `config.py` (o `--posicion`) elige cómo se calculan `x, y, z` con el landmarker:
 
 - `matriz`: traslación de la matriz de pose de MediaPipe, con Z corregida al `FOV_H_GRADOS` de la cámara.
@@ -73,8 +89,9 @@ Los gestos salen del flujo óptico en dos ventanas a los lados de la cara.
 ## Limitaciones actuales
 
 - Con `flujo` el pipeline va a unos 12–13 FPS en un portátil de 4 núcleos; la rotación se actualiza cada 3 frames (`INTERVALO_MEDIAPIPE`).
-- Los gestos detectan movimiento de la mano junto a la cara, no su forma (puño, palma). Un saludo largo puede emitirse dos veces.
+- Un saludo largo puede emitirse dos veces. El pulgar no se usa para la forma porque se ocluye demasiado.
+- Con una mano visible junto a la cara, Hand Landmarker baja el pipeline unos 1–2 FPS.
 - Si la rotación no llega en un paquete, `JsonUtility` deja `yaw`, `pitch`, `roll` en 0: conviene conservar el último valor.
 - Valores sin suavizar: hay temblor de unos 0.2–0.7 cm entre frames.
-- La escala de `z` no está calibrada; en el video de prueba `matriz` da ~107 cm y `ojos` ~55 cm para la misma escena.
+- La escala de `z` depende de `FOV_H_GRADOS`, que no se ha medido para ninguna cámara; `iris` da ~9% menos que `matriz`.
 - Los rangos de ángulos medidos en `Elem_Prueba/video_mov.mp4`: yaw −25° a 21°, pitch −10° a 6°, roll −19° a 14°.

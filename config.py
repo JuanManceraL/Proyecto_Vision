@@ -73,6 +73,14 @@ DESPLAZAMIENTO_MIN_CARAS = 1.5  # Desplazamiento mínimo de un deslizamiento
 TRAZOS_SALUDO = 3             # Trazos horizontales alternos que forman un saludo
 FRAMES_ESPERA_CADENA = 25     # Frames sin trazos nuevos que cierran la cadena
 
+# --- Forma de la mano (Hand Landmarker) ------------------------------------------
+HAND_MIN_CONFIDENCE = 0.5
+MANOS_ASINCRONO = True        # Hand Landmarker en su propio hilo; solo corre si hay movimiento en las ventanas
+INTERVALO_MANOS = 3           # Procesa 1 de cada N frames mientras está activo
+PAUSA_MANOS_MS = 300          # Tras una pausa más larga se descartan los resultados anteriores
+RAZON_DEDO_EXTENDIDO = 1.15   # |punta - muñeca| / |articulación media - muñeca|
+RAZON_DEDO_DOBLADO = 1.0      # Entre ambos umbrales la forma se considera dudosa
+
 # --- Red ---------------------------------------------------------------------
 UDP_IP = "127.0.0.1"
 UDP_PORT = 5052

@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 
@@ -33,6 +34,16 @@ def clasificar_cadena(
         return direccion_trazo(trazos[0])
     return None
 
+def asignar_formas(manos, ventanas: Dict[str, Tuple[int, int, int, int]], ancho: int, alto: int) -> Dict[str, str]:
+    # Cada mano detectada se asigna a la ventana lateral que contiene su centro
+    formas = {}
+    for mano in manos:
+        x, y = mano.centro_norm[0] * ancho, mano.centro_norm[1] * alto
+        for lado, (x0, y0, x1, y1) in ventanas.items():
+            if mano.forma and x0 <= x < x1 and y0 <= y < y1:
+                formas.setdefault(lado, mano.forma)
+    return formas
+
 class MotionGestureDetector:
     def __init__(
         self,
@@ -64,6 +75,14 @@ class MotionGestureDetector:
         self.cadenas: Dict[str, List[np.ndarray]] = {lado: [] for lado in lados}
         self.espera = {lado: 0 for lado in lados}
         self.velocidades: Dict[str, Optional[np.ndarray]] = {}
+        self.formas: Dict[str, str] = {}
+        self.formas_gesto: Dict[str, List[str]] = {lado: [] for lado in lados}
+
+    @property
+    def activo(self) -> bool:
+        # Hay una mano en movimiento o un gesto a medias: vale la pena mirar su forma
+        return (any(v is not None for v in self.velocidades.values())
+                or any(self.segmentos.values()) or any(self.cadenas.values()))
 
     def ventanas(self, caja_cara, ancho: int, alto: int) -> Dict[str, Tuple[int, int, int, int]]:
         x0, y0, x1, y1 = caja_cara
@@ -77,12 +96,14 @@ class MotionGestureDetector:
         }
         return {lado: v for lado, v in candidatas.items() if v[2] - v[0] >= 2 * self.paso and v[3] - v[1] >= 2 * self.paso}
 
-    def update(self, piramide_ant, gradientes_ant, piramide, caja_cara, velocidad_cabeza) -> List[Dict[str, str]]:
+    def update(self, piramide_ant, gradientes_ant, piramide, caja_cara, velocidad_cabeza,
+               formas: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
         alto, ancho = piramide[0].shape
         ancho_cara = caja_cara[2] - caja_cara[0]
         vel_cabeza = np.asarray(velocidad_cabeza, dtype=np.float32)
         eventos = []
         self.velocidades = {}
+        self.formas = formas or {}
 
         for lado, (x0, y0, x1, y1) in self.ventanas(caja_cara, ancho, alto).items():
             xs, ys = np.meshgrid(np.arange(x0, x1, self.paso), np.arange(y0, y1, self.paso))
@@ -109,9 +130,31 @@ class MotionGestureDetector:
 
             trazo = self._actualizar_segmento(lado, velocidad)
             gesto = self._actualizar_cadena(lado, trazo, ancho_cara)
-            if gesto:
-                eventos.append({"mano": lado, "gesto": gesto})
+            evento = self._con_forma(lado, gesto, velocidad is not None)
+            if evento:
+                eventos.append(evento)
         return eventos
+
+    def _con_forma(self, lado: str, gesto: Optional[str], moviendo: bool) -> Optional[Dict[str, str]]:
+        # Formas vistas mientras dura el gesto; la más frecuente lo acompaña
+        en_curso = moviendo or self.segmentos[lado] or self.cadenas[lado]
+        if lado in self.formas and (en_curso or gesto):
+            self.formas_gesto[lado].append(self.formas[lado])
+        if not gesto:
+            if not en_curso:
+                self.formas_gesto[lado] = []
+            return None
+
+        vistas = self.formas_gesto[lado]
+        self.formas_gesto[lado] = []
+        forma = Counter(vistas).most_common(1)[0][0] if vistas else None
+        # Agitar el puño no es un saludo
+        if gesto == "saludo" and forma == "cerrada":
+            return None
+        evento = {"mano": lado, "gesto": gesto}
+        if forma:
+            evento["forma"] = forma
+        return evento
 
     def _actualizar_segmento(self, lado: str, velocidad: Optional[np.ndarray]) -> Optional[np.ndarray]:
         # Devuelve el desplazamiento total de un trazo cuando termina

@@ -9,10 +9,11 @@ import config
 from detectors.face_detector import FaceTracker
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
+from detectors.hand_shape_detector import HandShapeTracker
 from processing.coordinates import (DepthReference, calcular_distancia_iris, calcular_posicion_cabeza_cm,
                                    calcular_posicion_cabeza_flujo)
 from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
-from processing.gestos import MotionGestureDetector
+from processing.gestos import MotionGestureDetector, asignar_formas
 from rendering.window_renderer import renderizar_ventana
 from rendering.pose_overlay import dibujar_pose_cabeza
 from rendering.flow_overlay import dibujar_seguimiento
@@ -87,6 +88,7 @@ def main():
 
     head_flow = HeadFlowTracker()
     gesture_detector = MotionGestureDetector()
+    hand_tracker = HandShapeTracker() if args.detector == "flujo" else None
     piramide_ant = gradientes_ant = None
     referencia_z = DepthReference()
     face_anterior = None
@@ -141,14 +143,19 @@ def main():
                         referencia_z.add(medir_z(face_data, ancho, alto), flujo.escala)
                     posicion = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, referencia_z.z_inicial,
                                                               ancho_t, alto_t)
-                    eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide,
-                                                      flujo.caja_px, flujo.velocidad_px)
+                    # Hand Landmarker solo corre mientras hay una mano en movimiento o visible en las ventanas
+                    manos = []
+                    if gesture_detector.activo or gesture_detector.formas:
+                        manos = hand_tracker.detect(mp_image, timestamp_ms)
+                    ventanas = gesture_detector.ventanas(flujo.caja_px, ancho_t, alto_t)
+                    eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px,
+                                                      flujo.velocidad_px, asignar_formas(manos, ventanas, ancho_t, alto_t))
                     if eventos:
                         gesto_reciente, frames_gesto = f"{eventos[-1]['mano']}: {eventos[-1]['gesto']}", 30
                     if args.debug:
-                        ventanas = gesture_detector.ventanas(flujo.caja_px, ancho_t, alto_t)
                         dibujar_seguimiento(frame, flujo, ventanas, gesture_detector.velocidades,
-                                            gesto_reciente if frames_gesto > 0 else "", ancho / ancho_t)
+                                            gesto_reciente if frames_gesto > 0 else "", ancho / ancho_t,
+                                            gesture_detector.formas)
                 piramide_ant, gradientes_ant = piramide, gradientes
                 face_anterior = face_data
                 frames_gesto -= 1
@@ -177,6 +184,8 @@ def main():
                 paquete.update({"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)})
                 if eventos:
                     paquete["gestos"] = eventos
+                if args.detector == "flujo" and gesture_detector.formas:
+                    paquete["manos"] = [{"mano": lado, "forma": forma} for lado, forma in gesture_detector.formas.items()]
                 udp_sender.send(paquete)
 
             frame_count += 1
@@ -186,6 +195,8 @@ def main():
                 break
     finally:
         face_tracker.close()
+        if hand_tracker:
+            hand_tracker.close()
         udp_sender.close()
         cap.release()
         cv2.destroyAllWindows()

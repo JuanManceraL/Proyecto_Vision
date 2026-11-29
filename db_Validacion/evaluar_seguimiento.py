@@ -16,6 +16,7 @@ from detectors.hand_shape_detector import HandShapeTracker
 from processing.coordinates import DepthReference, calcular_posicion_cabeza_flujo
 from processing.pose import calcular_posicion_cabeza_matriz
 from processing.gestos import MotionGestureDetector, asignar_manos
+from processing.gestos_faciales import FacialGestureDetector
 from rendering.flow_overlay import dibujar_seguimiento
 
 def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
@@ -24,6 +25,8 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
     hand_tracker = HandShapeTracker(asincrono=False)
+    gestos_cara = FacialGestureDetector()
+    maximos_cara = {}
     formas_vistas = {}
     piramide_ant = gradientes_ant = None
     referencia_z = DepthReference()
@@ -42,6 +45,11 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
         t = time.perf_counter()
         pose = pose_tracker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), int(i * 1000 / fps))
         tiempos["mediapipe"].append(time.perf_counter() - t)
+
+        if pose and pose.expresiones:
+            eventos += [(i, "cara", e["gesto"]) for e in gestos_cara.update(pose.expresiones, pose.lengua, i / fps)]
+            for g, v in gestos_cara.medidas.items():
+                maximos_cara[g] = max(maximos_cara.get(g, 0.0), v)
 
         t = time.perf_counter()
         piramide, gradientes, color = preparar_piramide(frame)
@@ -104,6 +112,7 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
     print("  tiempo medio por etapa: " + ", ".join(f"{k} {1000 * np.mean(v):.1f} ms" for k, v in tiempos.items() if v))
     print(f"  Gesture Recognizer activo en {len(tiempos['manos'])} frames; formas: "
           + ", ".join(f"{l}:{f} {n}" for (l, f), n in sorted(formas_vistas.items(), key=str)))
+    print(f"  máximo de cada medida facial: " + ", ".join(f"{g} {v:.2f}" for g, v in maximos_cara.items()))
     print(f"  gestos ({len(eventos)}): " + ", ".join(f"f{f} {m}:{g}" for f, m, g in eventos))
     return a, eventos
 

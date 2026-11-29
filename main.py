@@ -14,6 +14,7 @@ from processing.coordinates import (DepthReference, calcular_distancia_iris, cal
                                    calcular_posicion_cabeza_flujo)
 from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
 from processing.gestos import MotionGestureDetector, asignar_manos
+from processing.gestos_faciales import FacialGestureDetector
 from processing.suavizado import PoseSmoother
 from rendering.window_renderer import renderizar_ventana
 from rendering.pose_overlay import dibujar_pose_cabeza
@@ -28,6 +29,10 @@ def medir_z(face_data, ancho, alto):
     if config.REFERENCIA_Z == "iris":
         return calcular_distancia_iris(face_data, ancho, alto)
     return calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)[2]
+
+
+ETIQUETAS_CARA = {"sacar_lengua": "lengua", "boca_abierta": "boca", "sonrisa": "sonrisa",
+                  "cejas_arriba": "cejas", "guino_izquierdo": "guino izq", "guino_derecho": "guino der"}
 
 
 def describir_mano(lado, mano):
@@ -106,6 +111,7 @@ def main():
     referencia_z = DepthReference()
     face_anterior = None
     suavizado = PoseSmoother() if config.SUAVIZADO else None
+    gestos_cara = FacialGestureDetector() if args.detector != "blazeface" else None
     gesto_reciente, frames_gesto = "", 0
 
     last_timestamp_ms = -1
@@ -186,6 +192,15 @@ def main():
 
             elif face_data:
                 posicion = calcular_posicion_cabeza_cm(face_data, ancho, alto)
+
+            if gestos_cara and cara_nueva and face_data.expresiones:
+                eventos_cara = gestos_cara.update(face_data.expresiones, face_data.lengua, t)
+                eventos = eventos + eventos_cara
+                if eventos_cara:
+                    gesto_reciente, frames_gesto = eventos_cara[-1]["gesto"], 30
+            if args.debug and gestos_cara and gestos_cara.medidas:
+                texto = "  ".join(f"{ETIQUETAS_CARA[g]} {v:.2f}" for g, v in gestos_cara.medidas.items())
+                cv2.putText(frame, texto, (10, frame.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
             if suavizado:
                 posicion, rotacion = suavizado.update(t, posicion, rotacion if cara_nueva else None)

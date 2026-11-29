@@ -34,15 +34,25 @@ def clasificar_cadena(
         return direccion_trazo(trazos[0])
     return None
 
-def asignar_formas(manos, ventanas: Dict[str, Tuple[int, int, int, int]], ancho: int, alto: int) -> Dict[str, str]:
+# Formas que, mantenidas con la mano quieta, son un gesto. La mano abierta no: es la postura de reposo y del saludo
+GESTOS_FORMA = {
+    "cerrada": "agarrar",
+    "indice": "indice",
+    "victoria": "victoria",
+    "pulgar_arriba": "pulgar_arriba",
+    "pulgar_abajo": "pulgar_abajo",
+    "te_quiero": "te_quiero",
+}
+
+def asignar_manos(manos, ventanas: Dict[str, Tuple[int, int, int, int]], ancho: int, alto: int) -> Dict:
     # Cada mano detectada se asigna a la ventana lateral que contiene su centro
-    formas = {}
+    asignadas = {}
     for mano in manos:
         x, y = mano.centro_norm[0] * ancho, mano.centro_norm[1] * alto
         for lado, (x0, y0, x1, y1) in ventanas.items():
-            if mano.forma and x0 <= x < x1 and y0 <= y < y1:
-                formas.setdefault(lado, mano.forma)
-    return formas
+            if x0 <= x < x1 and y0 <= y < y1:
+                asignadas.setdefault(lado, mano)
+    return asignadas
 
 class MotionGestureDetector:
     def __init__(
@@ -57,7 +67,9 @@ class MotionGestureDetector:
         max_segundos_trazo: float = config.MAX_SEGUNDOS_TRAZO,
         trazo_min: float = config.TRAZO_MIN_CARAS,
         max_fraccion_cabeza: float = config.MAX_FRACCION_CABEZA,
-        segundos_espera: float = config.SEGUNDOS_ESPERA_CADENA
+        segundos_espera: float = config.SEGUNDOS_ESPERA_CADENA,
+        segundos_forma: float = config.SEGUNDOS_FORMA_MANTENIDA,
+        segundos_olvido: float = config.SEGUNDOS_OLVIDO_FORMA
     ):
         self.paso = paso
         self.radio = radio
@@ -70,6 +82,8 @@ class MotionGestureDetector:
         self.trazo_min = trazo_min
         self.max_fraccion_cabeza = max_fraccion_cabeza
         self.segundos_espera = segundos_espera
+        self.segundos_forma = segundos_forma
+        self.segundos_olvido = segundos_olvido
 
         lados = ("derecha", "izquierda")
         self.segmentos: Dict[str, List[np.ndarray]] = {lado: [] for lado in lados}
@@ -81,8 +95,14 @@ class MotionGestureDetector:
         self.espera = {lado: 0.0 for lado in lados}
         self.t_anterior: Optional[float] = None
         self.velocidades: Dict[str, Optional[np.ndarray]] = {}
-        self.formas: Dict[str, str] = {}
+        self.manos: Dict = {}
         self.formas_gesto: Dict[str, List[str]] = {lado: [] for lado in lados}
+        # Por lado: [forma, inicio con la mano quieta, última vez vista, ya emitida]
+        self.forma_mantenida: Dict[str, Optional[list]] = {lado: None for lado in lados}
+
+    @property
+    def formas(self) -> Dict[str, str]:
+        return {lado: mano.forma for lado, mano in self.manos.items() if mano.forma}
 
     @property
     def activo(self) -> bool:
@@ -103,7 +123,7 @@ class MotionGestureDetector:
         return {lado: v for lado, v in candidatas.items() if v[2] - v[0] >= 2 * self.paso and v[3] - v[1] >= 2 * self.paso}
 
     def update(self, piramide_ant, gradientes_ant, piramide, caja_cara, velocidad_cabeza, t: float,
-               formas: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
+               manos: Optional[Dict] = None) -> List[Dict[str, str]]:
         # t: instante del frame en segundos
         dt = 0.0 if self.t_anterior is None else t - self.t_anterior
         self.t_anterior = t
@@ -114,7 +134,7 @@ class MotionGestureDetector:
         vel_cabeza = np.asarray(velocidad_cabeza, dtype=np.float32)
         eventos = []
         self.velocidades = {}
-        self.formas = formas or {}
+        self.manos = manos or {}
 
         for lado, (x0, y0, x1, y1) in self.ventanas(caja_cara, ancho, alto).items():
             xs, ys = np.meshgrid(np.arange(x0, x1, self.paso), np.arange(y0, y1, self.paso))
@@ -144,7 +164,34 @@ class MotionGestureDetector:
             evento = self._con_forma(lado, gesto, velocidad is not None)
             if evento:
                 eventos.append(evento)
+            # Un temblor de la mano no reinicia la cuenta de una forma mantenida; desplazarla, sí
+            segmento = self.segmentos[lado]
+            desplazada = ((trazo is not None and np.linalg.norm(trazo) >= self.trazo_min * ancho_cara)
+                          or (segmento and np.linalg.norm(np.sum(segmento, axis=0)) >= self.trazo_min * ancho_cara))
+            evento = self._forma_mantenida(lado, t, not desplazada)
+            if evento:
+                eventos.append(evento)
         return eventos
+
+    def _forma_mantenida(self, lado: str, t: float, quieta: bool) -> Optional[Dict[str, str]]:
+        forma = self.formas.get(lado)
+        estado = self.forma_mantenida[lado]
+        if forma:
+            if estado is None or estado[0] != forma:
+                estado = self.forma_mantenida[lado] = [forma, t, t, False]
+            estado[2] = t
+        elif estado is not None and t - estado[2] > self.segundos_olvido:
+            self.forma_mantenida[lado] = None
+            return None
+        if estado is None or estado[3] or estado[0] not in GESTOS_FORMA:
+            return None
+        if not quieta:
+            estado[1] = t  # La cuenta empieza cuando la mano se detiene
+            return None
+        if t - estado[1] + 1e-6 < self.segundos_forma:
+            return None
+        estado[3] = True
+        return {"mano": lado, "gesto": GESTOS_FORMA[estado[0]], "forma": estado[0]}
 
     def _con_forma(self, lado: str, gesto: Optional[str], moviendo: bool) -> Optional[Dict[str, str]]:
         # Formas vistas mientras dura el gesto; la más frecuente lo acompaña
@@ -162,6 +209,9 @@ class MotionGestureDetector:
         # Agitar el puño no es un saludo
         if gesto == "saludo" and forma == "cerrada":
             return None
+        # Desplazar el puño cerrado es arrastrar
+        if gesto.startswith("deslizar_") and forma == "cerrada":
+            gesto = gesto.replace("deslizar_", "arrastrar_")
         evento = {"mano": lado, "gesto": gesto}
         if forma:
             evento["forma"] = forma

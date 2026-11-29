@@ -13,7 +13,7 @@ from main import preparar_piramide
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
 from detectors.hand_shape_detector import HandShapeTracker
-from processing.gestos import MotionGestureDetector, asignar_formas
+from processing.gestos import MotionGestureDetector, asignar_manos
 
 def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool = True):
     cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
@@ -47,13 +47,13 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool =
             tiempos["cabeza"].append(time.perf_counter() - t)
             if flujo:
                 manos = []
-                if hand_tracker and (gestos.activo or gestos.formas):
+                if hand_tracker and (gestos.activo or gestos.manos):
                     t = time.perf_counter()
                     manos = hand_tracker.detect(imagen_mp, int(i * 1000 / fps_video))
                     tiempos["manos"].append(time.perf_counter() - t)
-                formas = asignar_formas(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
+                asignadas = asignar_manos(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
                 t = time.perf_counter()
-                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps_video, formas)
+                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps_video, asignadas)
                 tiempos["gestos"].append(time.perf_counter() - t)
         elif pose:
             x0, y0, x1, y1 = pose.caja_norm
@@ -67,7 +67,7 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool =
         hand_tracker.close()
 
     total = 1000 * np.mean(tiempos["total"])
-    print(f"{video}, {len(tiempos['total'])} frames, Hand Landmarker {'sí' if con_manos else 'no'}")
+    print(f"{video}, {len(tiempos['total'])} frames, Gesture Recognizer {'sí' if con_manos else 'no'}")
     for etapa, valores in tiempos.items():
         if valores:
             ms = 1000 * np.mean(valores)

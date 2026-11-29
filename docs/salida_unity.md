@@ -17,7 +17,7 @@ se envía su forma en `manos`:
 ```json
 {"frame": 212, "yaw": -4.1, "pitch": -1.6, "roll": 4.0, "x": -14.1, "y": 12.0, "z": 106.2,
  "gestos": [{"mano": "derecha", "gesto": "saludo", "forma": "abierta"}],
- "manos": [{"mano": "derecha", "forma": "abierta"}]}
+ "manos": [{"mano": "derecha", "forma": "abierta", "pinza": 0.12}]}
 ```
 
 Si Face Landmarker no detecta la cara en un frame pero el seguimiento continúa, se envía la posición sin `yaw`, `pitch`, `roll`.
@@ -38,10 +38,23 @@ Con `DETECTOR = "blazeface"` (solo posición, formato anterior):
 | `pitch` | grados | Giro arriba/abajo. Positivo = mira hacia abajo |
 | `roll` | grados | Inclinación. Positivo = inclina hacia su hombro izquierdo |
 | `gestos[].mano` | — | `derecha` o `izquierda` del usuario |
-| `gestos[].gesto` | — | `saludo`, `deslizar_derecha`, `deslizar_izquierda`, `deslizar_arriba`, `deslizar_abajo` (dirección desde el punto de vista del usuario) |
-| `gestos[].forma` | — | Forma más frecuente de la mano durante el gesto. Se omite si no se reconoció |
+| `gestos[].gesto` | — | Ver la tabla de gestos |
+| `gestos[].forma` | — | Forma de la mano durante el gesto. Se omite si no se reconoció |
 | `manos[].mano` | — | `derecha` o `izquierda` del usuario |
-| `manos[].forma` | — | `abierta`, `cerrada`, `indice` (solo el índice) o `victoria` (índice y medio) |
+| `manos[].forma` | — | `abierta`, `cerrada`, `indice`, `victoria`, `pulgar_arriba`, `pulgar_abajo` o `te_quiero`. Se omite si no se reconoce |
+| `manos[].pinza` | 0–1 | 0 con pulgar e índice separados, 1 con las puntas juntas. Se omite con el puño cerrado |
+
+### Gestos
+
+| Gesto | Cómo se hace |
+|---|---|
+| `saludo` | Vaivén lateral de la mano abierta (no cuenta con el puño cerrado) |
+| `deslizar_derecha`, `_izquierda`, `_arriba`, `_abajo` | Desplazar la mano unos 1.5 anchos de cara en esa dirección (desde el punto de vista del usuario) |
+| `arrastrar_derecha`, `_izquierda`, `_arriba`, `_abajo` | Igual que deslizar, con el puño cerrado |
+| `agarrar` | Puño cerrado mantenido 0.5 s |
+| `indice`, `victoria`, `pulgar_arriba`, `pulgar_abajo`, `te_quiero` | Esa forma mantenida 0.5 s |
+
+Una forma mantenida se emite una vez; para repetirla hay que cambiar de forma o mover la mano.
 
 ## Uso en Unity
 
@@ -53,7 +66,7 @@ Tomando la pantalla como origen y la escena hacia `+Z`, el usuario queda en `-Z`
 public class Gesto { public string mano, gesto, forma; }
 
 [System.Serializable]
-public class Mano { public string mano, forma; }
+public class Mano { public string mano, forma; public float pinza; }
 
 [System.Serializable]
 public class PoseCabeza { public int frame; public float x, y, z, yaw, pitch, roll; public Gesto[] gestos; public Mano[] manos; }
@@ -73,9 +86,11 @@ Con `flujo`, Face Landmarker solo inicializa el seguimiento y da la rotación. L
 sobre la piel seguidas con Lucas-Kanade piramidal: la traslación da `x, y` y el cambio de escala da `z` (modelo pinhole).
 Los gestos salen del flujo óptico en dos ventanas a los lados de la cara.
 
-Mientras el flujo detecta una mano en movimiento, Hand Landmarker (en su propio hilo, 1 de cada `INTERVALO_MANOS`
-frames) da sus 21 puntos 3D. La forma se decide por qué dedos están estirados: un dedo lo está si su punta queda más
-lejos de la muñeca que su articulación media. Un saludo hecho con el puño cerrado se descarta.
+Mientras hay una mano en movimiento o visible junto a la cara, Gesture Recognizer (red pre-entrenada de MediaPipe, en su
+propio hilo, 1 de cada `INTERVALO_MANOS` frames) da la forma de la mano y sus 21 puntos 3D. Si la red no reconoce la
+forma con confianza, se usa una regla geométrica: un dedo está estirado si su punta queda más lejos de la muñeca que su
+articulación media. El movimiento (saludo, deslizar, arrastrar) sale siempre del flujo óptico; la red solo aporta la
+forma. Un saludo hecho con el puño cerrado se descarta.
 
 `z` combina el seguimiento con medidas de Face Landmarker: el flujo da el cambio de escala entre frames y la mediana
 de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` elige la medida: `matriz` (pose 3D) o
@@ -91,9 +106,10 @@ de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` eli
 - Con `flujo` el pipeline va a unos 8–13 FPS en un portátil de 4 núcleos, según la carga; la rotación se actualiza cada 3 frames procesados (`INTERVALO_MEDIAPIPE`).
 - La cámara se lee en un hilo aparte y solo se procesa el último frame: si el programa va más lento que la cámara se descartan frames en vez de acumular retraso. Con un video, `--tiempo-real` simula ese comportamiento.
 - Probado procesando 1 de cada 3 frames (~10 FPS) sin perder la cabeza ni dar gestos falsos; a 1 de cada 5 (~6 FPS) aparece algún gesto falso al mover todo el cuerpo.
-- Un saludo largo puede emitirse dos veces. El pulgar no se usa para la forma porque se ocluye demasiado.
-- Con una mano visible junto a la cara, Hand Landmarker baja el pipeline unos 1–2 FPS.
+- Un saludo largo puede emitirse dos veces.
+- Con una mano visible junto a la cara, Gesture Recognizer baja el pipeline unos 1–2 FPS.
+- En los videos de prueba solo aparecen mano abierta y puño: las demás formas, `arrastrar_*` y `pinza` no se han validado.
 - Si la rotación no llega en un paquete, `JsonUtility` deja `yaw`, `pitch`, `roll` en 0: conviene conservar el último valor.
-- Valores sin suavizar: hay temblor de unos 0.2–0.7 cm entre frames.
+- Posición y rotación pasan por un filtro de Kalman (`SUAVIZADO` en `config.py`). En los frames sin medida nueva de Face Landmarker la rotación es la predicción del filtro; si no hay medidas durante más de 0.3 s deja de enviarse.
 - La escala de `z` depende de `FOV_H_GRADOS`, que no se ha medido para ninguna cámara; `iris` da ~9% menos que `matriz`.
 - Los rangos de ángulos medidos en `Elem_Prueba/video_mov.mp4`: yaw −25° a 21°, pitch −10° a 6°, roll −19° a 14°.

@@ -14,6 +14,7 @@ ASSETS_DIR = BASE_DIR / "Elem_Prueba"
 FACE_MODEL_PATH = MODELS_DIR / "blaze_face_short_range.tflite"
 FACE_LANDMARKER_PATH = MODELS_DIR / "face_landmarker.task"
 HAND_MODEL_PATH = MODELS_DIR / "hand_landmarker.task"
+GESTURE_MODEL_PATH = MODELS_DIR / "gesture_recognizer.task"
 ESCENARIO_PATH = ASSETS_DIR / "Escenario.jpg"
 
 # --- Captura -----------------------------------------------------------------
@@ -44,6 +45,14 @@ DIAMETRO_IRIS_CM = 1.17       # Casi constante entre personas adultas
 # Referencia absoluta de Z en modo flujo: "iris" (diámetro del iris) o "matriz" (pose 3D)
 REFERENCIA_Z = "matriz"
 MUESTRAS_Z = 30               # Medidas de Face Landmarker que se combinan con la mediana
+
+# --- Suavizado (filtro de Kalman de velocidad constante) ----------------------------
+SUAVIZADO = True
+KALMAN_ACEL_POSICION = 1000.0  # Aceleración no modelada (cm/s²): más alto sigue mejor movimientos bruscos y suaviza menos
+KALMAN_RUIDO_POSICION = 0.5    # Ruido de la medida (cm)
+KALMAN_ACEL_ROTACION = 300.0   # °/s²
+KALMAN_RUIDO_ROTACION = 1.0    # °
+KALMAN_MAX_PREDICCION_S = 0.3  # Sin medidas durante más tiempo el filtro se reinicia
 
 # --- Seguimiento clásico (vision/) --------------------------------------------
 NIVEL_TRABAJO = 2             # Reducciones de pirámide antes de seguir (1280x720 -> 320x180)
@@ -76,13 +85,18 @@ DESPLAZAMIENTO_MIN_CARAS = 1.5  # Desplazamiento mínimo de un deslizamiento
 TRAZOS_SALUDO = 3             # Trazos horizontales alternos que forman un saludo
 SEGUNDOS_ESPERA_CADENA = 0.8  # Tiempo sin trazos nuevos que cierra la cadena
 
-# --- Forma de la mano (Hand Landmarker) ------------------------------------------
+# --- Forma de la mano (Gesture Recognizer) -----------------------------------------
 HAND_MIN_CONFIDENCE = 0.5
-MANOS_ASINCRONO = True        # Hand Landmarker en su propio hilo; solo corre si hay movimiento en las ventanas
+MIN_CONFIANZA_FORMA = 0.5     # Por debajo, la forma la decide la regla de dedos estirados
+MANOS_ASINCRONO = True        # Gesture Recognizer en su propio hilo; solo corre si hay una mano junto a la cara
 INTERVALO_MANOS = 3           # Procesa 1 de cada N frames mientras está activo
 PAUSA_MANOS_MS = 300          # Tras una pausa más larga se descartan los resultados anteriores
 RAZON_DEDO_EXTENDIDO = 1.15   # |punta - muñeca| / |articulación media - muñeca|
 RAZON_DEDO_DOBLADO = 1.0      # Entre ambos umbrales la forma se considera dudosa
+PINZA_ABIERTA = 0.6           # |pulgar - índice| / tamaño de la palma con la mano abierta (pinza = 0)
+PINZA_CERRADA = 0.15          # Puntas juntas (pinza = 1)
+SEGUNDOS_FORMA_MANTENIDA = 0.5  # Una forma quieta durante este tiempo es un gesto
+SEGUNDOS_OLVIDO_FORMA = 0.3   # Sin ver la forma durante más tiempo se reinicia la cuenta
 
 # --- Red ---------------------------------------------------------------------
 UDP_IP = "127.0.0.1"

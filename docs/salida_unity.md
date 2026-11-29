@@ -72,7 +72,7 @@ Los gestos salen del flujo óptico en dos ventanas a los lados de la cara.
 
 ## Limitaciones actuales
 
-- Con `flujo` el pipeline va a unos 2–3 FPS en un portátil de 4 núcleos con carga; aún no es tiempo real.
+- Con `flujo` el pipeline va a unos 12–13 FPS en un portátil de 4 núcleos; la rotación se actualiza cada 3 frames (`INTERVALO_MEDIAPIPE`).
 - Los gestos detectan movimiento de la mano junto a la cara, no su forma (puño, palma). Un saludo largo puede emitirse dos veces.
 - Si la rotación no llega en un paquete, `JsonUtility` deja `yaw`, `pitch`, `roll` en 0: conviene conservar el último valor.
 - Valores sin suavizar: hay temblor de unos 0.2–0.7 cm entre frames.

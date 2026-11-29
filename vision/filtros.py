@@ -41,5 +41,5 @@ def sobel(img: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return gx, gy
 
 def bgr_a_gris(img: np.ndarray) -> np.ndarray:
-    img = img.astype(np.float32, copy=False)
-    return 0.114 * img[..., 0] + 0.587 * img[..., 1] + 0.299 * img[..., 2]
+    # Escalares float32 para no convertir antes la imagen completa de 3 canales
+    return np.float32(0.114) * img[..., 0] + np.float32(0.587) * img[..., 1] + np.float32(0.299) * img[..., 2]

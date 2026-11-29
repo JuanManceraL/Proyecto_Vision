@@ -18,7 +18,8 @@ from processing.pose import calcular_posicion_cabeza_matriz
 from processing.gestos import MotionGestureDetector, asignar_formas
 from rendering.flow_overlay import dibujar_seguimiento
 
-def evaluar(video: str, carpeta_salida: Path = None):
+def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
+    # paso > 1 procesa 1 de cada `paso` frames, como una cámara cuando el programa no alcanza su velocidad
     cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
@@ -33,6 +34,9 @@ def evaluar(video: str, carpeta_salida: Path = None):
         ok, frame = cap.read()
         if not ok:
             break
+        if i % paso:
+            i += 1
+            continue
         alto, ancho = frame.shape[:2]
 
         t = time.perf_counter()
@@ -68,7 +72,7 @@ def evaluar(video: str, carpeta_salida: Path = None):
                 formas_vistas[(lado, forma)] = formas_vistas.get((lado, forma), 0) + 1
 
             t = time.perf_counter()
-            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, formas)
+            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps, formas)
             tiempos["gestos"].append(time.perf_counter() - t)
             eventos += [(i, e["mano"], e["gesto"] + (f" ({e['forma']})" if "forma" in e else "")) for e in nuevos]
 
@@ -87,7 +91,8 @@ def evaluar(video: str, carpeta_salida: Path = None):
         i += 1
 
     a = np.array(filas)
-    print(f"\n== {video}: {i} frames, seguimiento activo en {len(a)} ({100 * len(a) / i:.0f}%), inicializaciones {reinicios}")
+    procesados = (i + paso - 1) // paso
+    print(f"\n== {video}: {procesados} de {i} frames procesados, seguimiento activo en {len(a)} ({100 * len(a) / procesados:.0f}%), inicializaciones {reinicios}")
     if len(a):
         validos = ~np.isnan(a[:, 4])
         for k, eje in enumerate("xyz"):
@@ -103,8 +108,10 @@ def evaluar(video: str, carpeta_salida: Path = None):
     return a, eventos
 
 if __name__ == "__main__":
-    salida = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    # Uso: evaluar_seguimiento.py [paso] [carpeta_salida]
+    paso = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    salida = Path(sys.argv[2]) if len(sys.argv) > 2 else None
     if salida:
         salida.mkdir(parents=True, exist_ok=True)
     for video in ("video_mov.mp4", "vid_manos.mp4", "vid_ambos.mp4"):
-        evaluar(video, salida)
+        evaluar(video, salida, paso)

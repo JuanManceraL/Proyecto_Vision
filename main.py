@@ -1,11 +1,11 @@
 import argparse
-import time
 from pathlib import Path
 
 import cv2
 import mediapipe as mp
 
 import config
+from capture.frame_grabber import FrameGrabber
 from detectors.face_detector import FaceTracker
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
@@ -47,6 +47,8 @@ def parse_args():
                         help="flujo: seguimiento clásico + gestos; landmarker: posición y rotación; blazeface: solo posición")
     parser.add_argument("--posicion", choices=("matriz", "ojos"), default=config.FUENTE_POSICION,
                         help="Origen de x, y, z con landmarker")
+    parser.add_argument("--tiempo-real", action="store_true",
+                        help="Reproduce un video a su velocidad real, descartando frames como haría una cámara")
     parser.add_argument("--debug", action="store_true",
                         help="Dibuja los ejes de la cabeza y los valores sobre el frame")
     return parser.parse_args()
@@ -65,7 +67,8 @@ def preparar_piramide(frame):
 def main():
     args = parse_args()
 
-    cap = cv2.VideoCapture(args.source)
+    # Una cámara siempre se lee en tiempo real; un video solo con --tiempo-real
+    cap = FrameGrabber(args.source, tiempo_real=isinstance(args.source, int) or args.tiempo_real)
     if not cap.isOpened():
         raise SystemExit(f"No se pudo abrir la fuente de video: {args.source}")
 
@@ -98,9 +101,11 @@ def main():
     frame_count = 0
 
     try:
-        while cap.isOpened():
-            ret, frame = cap.read()
+        while True:
+            ret, frame, t = cap.read()
             if not ret:
+                if frame_count == 0:
+                    print(f"La fuente {args.source} se abrió pero no entregó ningún frame; prueba con otro --source")
                 break
 
             # Preparar frame para los detectores
@@ -108,7 +113,7 @@ def main():
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
-            timestamp_ms = int(time.monotonic() * 1000)
+            timestamp_ms = int(t * 1000)
             if timestamp_ms <= last_timestamp_ms:
                 timestamp_ms = last_timestamp_ms + 1
             last_timestamp_ms = timestamp_ms
@@ -149,7 +154,7 @@ def main():
                         manos = hand_tracker.detect(mp_image, timestamp_ms)
                     ventanas = gesture_detector.ventanas(flujo.caja_px, ancho_t, alto_t)
                     eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px,
-                                                      flujo.velocidad_px, asignar_formas(manos, ventanas, ancho_t, alto_t))
+                                                      flujo.velocidad_px, t, asignar_formas(manos, ventanas, ancho_t, alto_t))
                     if eventos:
                         gesto_reciente, frames_gesto = f"{eventos[-1]['mano']}: {eventos[-1]['gesto']}", 30
                     if args.debug:
@@ -194,6 +199,8 @@ def main():
             if cv2.waitKey(1) & 0xFF == ord('q'):
                 break
     finally:
+        if cap.tiempo_real and cap.leidos:
+            print(f"Frames procesados: {frame_count} de {cap.leidos} ({cap.descartados} descartados)")
         face_tracker.close()
         if hand_tracker:
             hand_tracker.close()

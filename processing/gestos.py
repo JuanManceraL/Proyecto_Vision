@@ -50,30 +50,36 @@ class MotionGestureDetector:
         paso: int = config.PASO_REJILLA_GESTOS,
         radio: int = config.RADIO_VENTANA_GESTOS,
         iteraciones: int = config.ITERACIONES_GESTOS,
-        umbral_px: float = config.UMBRAL_MOVIMIENTO_PX,
+        umbral_px_s: float = config.UMBRAL_MOVIMIENTO_PX_S,
         umbral_textura: float = config.UMBRAL_TEXTURA,
         fraccion_min: float = config.FRACCION_MOVIMIENTO,
-        frames_quietud: int = config.FRAMES_QUIETUD,
-        max_frames: int = config.MAX_FRAMES_GESTO,
+        segundos_quietud: float = config.SEGUNDOS_QUIETUD,
+        max_segundos_trazo: float = config.MAX_SEGUNDOS_TRAZO,
         trazo_min: float = config.TRAZO_MIN_CARAS,
-        frames_espera: int = config.FRAMES_ESPERA_CADENA
+        max_fraccion_cabeza: float = config.MAX_FRACCION_CABEZA,
+        segundos_espera: float = config.SEGUNDOS_ESPERA_CADENA
     ):
         self.paso = paso
         self.radio = radio
         self.iteraciones = iteraciones
-        self.umbral_px = umbral_px
+        self.umbral_px_s = umbral_px_s
         self.umbral_textura = umbral_textura
         self.fraccion_min = fraccion_min
-        self.frames_quietud = frames_quietud
-        self.max_frames = max_frames
+        self.segundos_quietud = segundos_quietud
+        self.max_segundos_trazo = max_segundos_trazo
         self.trazo_min = trazo_min
-        self.frames_espera = frames_espera
+        self.max_fraccion_cabeza = max_fraccion_cabeza
+        self.segundos_espera = segundos_espera
 
         lados = ("derecha", "izquierda")
         self.segmentos: Dict[str, List[np.ndarray]] = {lado: [] for lado in lados}
-        self.quietud = {lado: 0 for lado in lados}
+        # Tiempos acumulados en segundos
+        self.duracion = {lado: 0.0 for lado in lados}
+        self.cabeza_segmento = {lado: np.zeros(2, dtype=np.float32) for lado in lados}
+        self.quietud = {lado: 0.0 for lado in lados}
         self.cadenas: Dict[str, List[np.ndarray]] = {lado: [] for lado in lados}
-        self.espera = {lado: 0 for lado in lados}
+        self.espera = {lado: 0.0 for lado in lados}
+        self.t_anterior: Optional[float] = None
         self.velocidades: Dict[str, Optional[np.ndarray]] = {}
         self.formas: Dict[str, str] = {}
         self.formas_gesto: Dict[str, List[str]] = {lado: [] for lado in lados}
@@ -96,8 +102,13 @@ class MotionGestureDetector:
         }
         return {lado: v for lado, v in candidatas.items() if v[2] - v[0] >= 2 * self.paso and v[3] - v[1] >= 2 * self.paso}
 
-    def update(self, piramide_ant, gradientes_ant, piramide, caja_cara, velocidad_cabeza,
+    def update(self, piramide_ant, gradientes_ant, piramide, caja_cara, velocidad_cabeza, t: float,
                formas: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
+        # t: instante del frame en segundos
+        dt = 0.0 if self.t_anterior is None else t - self.t_anterior
+        self.t_anterior = t
+        # Umbral en píxeles entre los dos frames procesados; el primero no tiene dt y se supone a 30 fps
+        umbral = self.umbral_px_s * (dt if dt > 0 else 1 / 30)
         alto, ancho = piramide[0].shape
         ancho_cara = caja_cara[2] - caja_cara[0]
         vel_cabeza = np.asarray(velocidad_cabeza, dtype=np.float32)
@@ -120,16 +131,16 @@ class MotionGestureDetector:
                                                 self.iteraciones, gradientes_ant=gradientes_ant)
             desplazamiento = (nuevos - rejilla)[ok]
             # Se mueve la mano si no se mueve como el fondo (quieto) ni como la cabeza y el cuerpo
-            moviendo = ((np.linalg.norm(desplazamiento, axis=1) > self.umbral_px)
-                        & (np.linalg.norm(desplazamiento - vel_cabeza, axis=1) > self.umbral_px))
+            moviendo = ((np.linalg.norm(desplazamiento, axis=1) > umbral)
+                        & (np.linalg.norm(desplazamiento - vel_cabeza, axis=1) > umbral))
 
             velocidad = None
             if moviendo.sum() >= self.fraccion_min * n_rejilla:
                 velocidad = desplazamiento[moviendo].mean(0)
             self.velocidades[lado] = velocidad
 
-            trazo = self._actualizar_segmento(lado, velocidad)
-            gesto = self._actualizar_cadena(lado, trazo, ancho_cara)
+            trazo = self._actualizar_segmento(lado, velocidad, vel_cabeza, dt)
+            gesto = self._actualizar_cadena(lado, trazo, ancho_cara, dt)
             evento = self._con_forma(lado, gesto, velocidad is not None)
             if evento:
                 eventos.append(evento)
@@ -156,33 +167,49 @@ class MotionGestureDetector:
             evento["forma"] = forma
         return evento
 
-    def _actualizar_segmento(self, lado: str, velocidad: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    def _actualizar_segmento(self, lado: str, velocidad: Optional[np.ndarray], vel_cabeza: np.ndarray,
+                             dt: float) -> Optional[np.ndarray]:
         # Devuelve el desplazamiento total de un trazo cuando termina
         segmento = self.segmentos[lado]
         if velocidad is not None:
-            self.quietud[lado] = 0
+            self.quietud[lado] = 0.0
             # Un cambio de sentido cierra el trazo actual y empieza otro
             if segmento and np.dot(velocidad, np.sum(segmento, axis=0)) < 0:
+                trazo = self._cerrar_trazo(lado, segmento)
                 self.segmentos[lado] = [velocidad]
-                return np.sum(segmento, axis=0)
+                self.cabeza_segmento[lado] = vel_cabeza.copy()
+                return trazo
+            if segmento:
+                self.duracion[lado] += dt
             segmento.append(velocidad)
-            if len(segmento) < self.max_frames:
+            self.cabeza_segmento[lado] += vel_cabeza
+            if self.duracion[lado] + 1e-6 < self.max_segundos_trazo:
                 return None
         elif not segmento:
             return None
         else:
-            self.quietud[lado] += 1
-            if self.quietud[lado] < self.frames_quietud:
+            self.quietud[lado] += dt
+            if self.quietud[lado] + 1e-6 < self.segundos_quietud:
                 return None
 
         self.segmentos[lado] = []
-        return np.sum(segmento, axis=0)
+        trazo = self._cerrar_trazo(lado, segmento)
+        self.cabeza_segmento[lado] = np.zeros(2, dtype=np.float32)
+        return trazo
 
-    def _actualizar_cadena(self, lado: str, trazo: Optional[np.ndarray], ancho_cara: float) -> Optional[str]:
+    def _cerrar_trazo(self, lado: str, segmento: List[np.ndarray]) -> Optional[np.ndarray]:
+        self.duracion[lado] = self.quietud[lado] = 0.0
+        trazo = np.sum(segmento, axis=0)
+        largo = np.linalg.norm(trazo)
+        # Si la cabeza recorrió buena parte del trazo en el mismo sentido se movió el cuerpo, no la mano
+        avance_cabeza = np.dot(self.cabeza_segmento[lado], trazo) / max(largo, 1e-6)
+        return None if avance_cabeza > self.max_fraccion_cabeza * largo else trazo
+
+    def _actualizar_cadena(self, lado: str, trazo: Optional[np.ndarray], ancho_cara: float, dt: float) -> Optional[str]:
         cadena = self.cadenas[lado]
         if trazo is not None and np.linalg.norm(trazo) >= self.trazo_min * ancho_cara:
             cadena.append(trazo)
-            self.espera[lado] = 0
+            self.espera[lado] = 0.0
             # El saludo se emite en cuanto se completa, sin esperar a que la mano pare
             if clasificar_cadena(cadena, ancho_cara) == "saludo":
                 self.cadenas[lado] = []
@@ -192,8 +219,8 @@ class MotionGestureDetector:
             return None
 
         # La cadena se clasifica cuando la mano lleva un rato sin empezar otro trazo
-        self.espera[lado] += 1
-        if self.espera[lado] < self.frames_espera:
+        self.espera[lado] += dt
+        if self.espera[lado] + 1e-6 < self.segundos_espera:
             return None
         self.cadenas[lado] = []
         return clasificar_cadena(cadena, ancho_cara)

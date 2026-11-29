@@ -53,7 +53,7 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool =
                     tiempos["manos"].append(time.perf_counter() - t)
                 formas = asignar_formas(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
                 t = time.perf_counter()
-                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, formas)
+                gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps_video, formas)
                 tiempos["gestos"].append(time.perf_counter() - t)
         elif pose:
             x0, y0, x1, y1 = pose.caja_norm

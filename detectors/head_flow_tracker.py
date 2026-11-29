@@ -50,6 +50,7 @@ class HeadFlowTracker:
         self.centro = complex((x0 + x1) / 2, (y0 + y1) / 2)
         self.tam_inicial = (ancho, alto)
         self.escala = 1.0
+        self.velocidad = 0j
 
         # Color de piel aprendido en mejillas y nariz, sin pelo ni fondo
         zona = color[int(y0 + 0.45 * alto):int(y0 + 0.75 * alto), int(x0 + 0.3 * ancho):int(x0 + 0.7 * ancho)]
@@ -90,18 +91,30 @@ class HeadFlowTracker:
                                      config.DISTANCIA_MIN_ESQUINAS, mascara)
         return esquinas + np.array([x0, y0], dtype=np.float32)
 
+    def _seguir(self, piramide_ant, gradientes_ant, piramide, gradientes, prevision: np.ndarray):
+        n = config.NIVELES_CABEZA
+        nuevos, ok = lucas_kanade_piramidal(piramide_ant[:n], piramide[:n], self.puntos, self.radio,
+                                            self.iteraciones, gradientes_ant=gradientes_ant[:n], estimacion=prevision)
+        # Verificación ida y vuelta: descarta puntos que no regresan a su origen
+        vuelta, ok_vuelta = lucas_kanade_piramidal(piramide[:n], piramide_ant[:n], nuevos, self.radio, self.iteraciones,
+                                                   gradientes_ant=gradientes[:n], estimacion=-prevision)
+        ok &= ok_vuelta & (np.linalg.norm(vuelta - self.puntos, axis=1) < self.umbral_ida_vuelta)
+        return nuevos, ok
+
     def update(self, piramide_ant: List[np.ndarray], gradientes_ant, piramide: List[np.ndarray],
                gradientes, color: np.ndarray) -> Optional[FlowHeadData]:
         if not self.activo:
             return None
 
-        n = config.NIVELES_CABEZA
-        nuevos, ok = lucas_kanade_piramidal(piramide_ant[:n], piramide[:n], self.puntos, self.radio,
-                                            self.iteraciones, gradientes_ant=gradientes_ant[:n])
-        # Verificación ida y vuelta: descarta puntos que no regresan a su origen
-        vuelta, ok_vuelta = lucas_kanade_piramidal(piramide[:n], piramide_ant[:n], nuevos, self.radio,
-                                                   self.iteraciones, gradientes_ant=gradientes[:n])
-        ok &= ok_vuelta & (np.linalg.norm(vuelta - self.puntos, axis=1) < self.umbral_ida_vuelta)
+        piramides = (piramide_ant, gradientes_ant, piramide, gradientes)
+        nuevos, ok = self._seguir(*piramides, np.zeros(2, dtype=np.float32))
+        # Si se pierden muchos puntos la cabeza se movió más de lo que alcanza LK: se reintenta suponiendo que
+        # sigue a la velocidad anterior. No se usa siempre porque falla cuando la cabeza cambia de sentido.
+        if ok.sum() < max(self.min_puntos, len(self.puntos) // 2) and self.velocidad != 0:
+            prevision = np.array([self.velocidad.real, self.velocidad.imag], dtype=np.float32)
+            nuevos_prev, ok_prev = self._seguir(*piramides, prevision)
+            if ok_prev.sum() > ok.sum():
+                nuevos, ok = nuevos_prev, ok_prev
         if ok.sum() < self.min_puntos:
             self.activo = False
             return None
@@ -126,7 +139,7 @@ class HeadFlowTracker:
             if len(nuevos_puntos) >= self.min_puntos:
                 self._fijar_semilla(nuevos_puntos)
 
-        velocidad = self.centro - centro_ant
+        velocidad = self.velocidad = self.centro - centro_ant
         return FlowHeadData(
             centro_px=(self.centro.real, self.centro.imag),
             escala=self.escala,

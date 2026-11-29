@@ -27,7 +27,7 @@ CAMERA_SOURCE = 1
 DETECTOR = "flujo"
 # Origen de x, y, z con landmarker: "matriz" (pose 3D) u "ojos" (distancia entre ojos corregida por yaw)
 FUENTE_POSICION = "matriz"
-FACE_MIN_CONFIDENCE = 0.7
+FACE_MIN_CONFIDENCE = 0.5
 MEDIAPIPE_ASINCRONO = True    # Face Landmarker en su propio hilo (modo LIVE_STREAM)
 INTERVALO_MEDIAPIPE = 3       # En modo flujo, Face Landmarker procesa 1 de cada N frames
 
@@ -47,31 +47,34 @@ MUESTRAS_Z = 30               # Medidas de Face Landmarker que se combinan con l
 
 # --- Seguimiento clásico (vision/) --------------------------------------------
 NIVEL_TRABAJO = 2             # Reducciones de pirámide antes de seguir (1280x720 -> 320x180)
-NIVELES_PIRAMIDE = 3          # Niveles sobre la imagen de trabajo; los gestos (mano rápida) usan todos
-NIVELES_CABEZA = 2            # La cabeza se mueve despacio: bastan los dos primeros
+NIVELES_PIRAMIDE = 4          # Niveles sobre la imagen de trabajo; los gestos (mano rápida) usan todos
+NIVELES_CABEZA = 3            # Con frames descartados la cabeza salta más de lo que cubren dos niveles
 RADIO_VENTANA_LK = 4          # Ventana de 9x9
 ITERACIONES_LK = 10
 UMBRAL_IDA_VUELTA_PX = 1.0
 MAX_PUNTOS = 60
-MIN_PUNTOS = 12
-CALIDAD_HARRIS = 0.01
-DISTANCIA_MIN_ESQUINAS = 4.0
+MIN_PUNTOS = 8
+CALIDAD_HARRIS = 0.001
+DISTANCIA_MIN_ESQUINAS = 3.0
 INTERVALO_RESIEMBRA = 15      # Frames entre detecciones de esquinas
 UMBRAL_PIEL = 3.0             # Distancia de Mahalanobis máxima en (Cr, Cb)
 
 # --- Gestos por movimiento ------------------------------------------------------
 PASO_REJILLA_GESTOS = 10      # Separación de los puntos de flujo en las ventanas laterales (px de trabajo)
-UMBRAL_MOVIMIENTO_PX = 1.0    # Velocidad mínima por frame para considerar un punto en movimiento
+UMBRAL_MOVIMIENTO_PX_S = 30.0 # Velocidad mínima (px de trabajo por segundo) para considerar un punto en movimiento
 RADIO_VENTANA_GESTOS = 3      # Ventana de 7x7
 ITERACIONES_GESTOS = 3
 UMBRAL_TEXTURA = 2.0          # |gx| + |gy| mínimo para seguir un punto de la rejilla
 FRACCION_MOVIMIENTO = 0.08    # Fracción de la ventana que debe moverse
-FRAMES_QUIETUD = 3            # Frames quietos que cierran un trazo
-MAX_FRAMES_GESTO = 45
+# Duraciones en segundos: no dependen de cuántos frames por segundo alcance a procesar el programa
+SEGUNDOS_QUIETUD = 0.1        # Quietud que cierra un trazo
+MAX_SEGUNDOS_TRAZO = 1.5
+# Un trazo en el que la cabeza avanzó en el mismo sentido más de esta fracción es el cuerpo entero, no la mano
+MAX_FRACCION_CABEZA = 0.5
 TRAZO_MIN_CARAS = 0.5         # Desplazamiento mínimo de un trazo, en anchos de cara
 DESPLAZAMIENTO_MIN_CARAS = 1.5  # Desplazamiento mínimo de un deslizamiento
 TRAZOS_SALUDO = 3             # Trazos horizontales alternos que forman un saludo
-FRAMES_ESPERA_CADENA = 25     # Frames sin trazos nuevos que cierran la cadena
+SEGUNDOS_ESPERA_CADENA = 0.8  # Tiempo sin trazos nuevos que cierra la cadena
 
 # --- Forma de la mano (Hand Landmarker) ------------------------------------------
 HAND_MIN_CONFIDENCE = 0.5

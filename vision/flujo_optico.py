@@ -38,7 +38,8 @@ def lucas_kanade_piramidal(
     iteraciones: int = 10,
     eps: float = 0.03,
     min_autovalor: float = 1.0,
-    gradientes_ant: Optional[List[np.ndarray]] = None
+    gradientes_ant: Optional[List[np.ndarray]] = None,
+    estimacion: Optional[np.ndarray] = None
 ) -> Tuple[np.ndarray, np.ndarray]:
     # Devuelve (puntos_nuevos, estado). Vectorizado sobre todos los puntos (Bouguet, 2001)
     n = len(puntos)
@@ -52,6 +53,9 @@ def lucas_kanade_piramidal(
     n_ventana = dx.size
 
     g = np.zeros((n, 2), dtype=np.float32)  # Estimación propagada entre niveles
+    if estimacion is not None:
+        # Desplazamiento previsto (p. ej. la velocidad anterior): LK solo tiene que corregir el error
+        g += np.asarray(estimacion, dtype=np.float32) / (2.0 ** (len(piramide_ant) - 1))
     valido = np.ones(n, dtype=bool)
 
     for nivel in range(len(piramide_ant) - 1, -1, -1):

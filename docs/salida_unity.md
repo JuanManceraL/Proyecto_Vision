@@ -88,7 +88,9 @@ de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` eli
 
 ## Limitaciones actuales
 
-- Con `flujo` el pipeline va a unos 12–13 FPS en un portátil de 4 núcleos; la rotación se actualiza cada 3 frames (`INTERVALO_MEDIAPIPE`).
+- Con `flujo` el pipeline va a unos 8–13 FPS en un portátil de 4 núcleos, según la carga; la rotación se actualiza cada 3 frames procesados (`INTERVALO_MEDIAPIPE`).
+- La cámara se lee en un hilo aparte y solo se procesa el último frame: si el programa va más lento que la cámara se descartan frames en vez de acumular retraso. Con un video, `--tiempo-real` simula ese comportamiento.
+- Probado procesando 1 de cada 3 frames (~10 FPS) sin perder la cabeza ni dar gestos falsos; a 1 de cada 5 (~6 FPS) aparece algún gesto falso al mover todo el cuerpo.
 - Un saludo largo puede emitirse dos veces. El pulgar no se usa para la forma porque se ocluye demasiado.
 - Con una mano visible junto a la cara, Hand Landmarker baja el pipeline unos 1–2 FPS.
 - Si la rotación no llega en un paquete, `JsonUtility` deja `yaw`, `pitch`, `roll` en 0: conviene conservar el último valor.

@@ -11,6 +11,8 @@ import config
 IRIS_IZQ = 468
 IRIS_DER = 473
 PUNTA_NARIZ = 1
+# Tras cada centro de iris vienen sus 4 bordes: derecho, superior, izquierdo, inferior
+BORDES_IRIS = [469, 470, 471, 472, 474, 475, 476, 477]
 
 @dataclass
 class HeadPoseData:
@@ -19,6 +21,7 @@ class HeadPoseData:
     nariz_norm: Tuple[float, float]
     caja_norm: Tuple[float, float, float, float]  # x0, y0, x1, y1 de la malla
     matriz: np.ndarray  # 4x4, cara canónica -> espacio de cámara (cm)
+    bordes_iris_norm: np.ndarray  # (2 ojos, 4 bordes, xy)
 
 class HeadPoseTracker:
     def __init__(self, model_path: str = str(config.FACE_LANDMARKER_PATH), min_confidence: float = config.FACE_MIN_CONFIDENCE,
@@ -67,7 +70,8 @@ class HeadPoseTracker:
             ojo_der_norm=(puntos[IRIS_DER].x, puntos[IRIS_DER].y),
             nariz_norm=(puntos[PUNTA_NARIZ].x, puntos[PUNTA_NARIZ].y),
             caja_norm=(min(xs), min(ys), max(xs), max(ys)),
-            matriz=np.array(result.facial_transformation_matrixes[0])
+            matriz=np.array(result.facial_transformation_matrixes[0]),
+            bordes_iris_norm=np.array([(puntos[i].x, puntos[i].y) for i in BORDES_IRIS]).reshape(2, 4, 2)
         )
 
     def close(self):

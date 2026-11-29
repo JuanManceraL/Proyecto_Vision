@@ -9,10 +9,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
-from main import preparar_piramide
+from main import medir_z, preparar_piramide
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
-from processing.coordinates import calcular_posicion_cabeza_flujo
+from processing.coordinates import DepthReference, calcular_posicion_cabeza_flujo
 from processing.pose import calcular_posicion_cabeza_matriz
 from processing.gestos import MotionGestureDetector
 from rendering.flow_overlay import dibujar_seguimiento
@@ -21,7 +21,8 @@ def evaluar(video: str, carpeta_salida: Path = None):
     cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
-    piramide_ant = gradientes_ant = z_inicial = None
+    piramide_ant = gradientes_ant = None
+    referencia_z = DepthReference()
     filas, eventos, tiempos = [], [], {"mediapipe": [], "piramide": [], "cabeza": [], "gestos": []}
     reinicios = i = 0
 
@@ -48,7 +49,8 @@ def evaluar(video: str, carpeta_salida: Path = None):
         elif pose:
             x0, y0, x1, y1 = pose.caja_norm
             if head_flow.initialize(piramide[0], color, (x0 * ancho_t, y0 * alto_t, x1 * ancho_t, y1 * alto_t)):
-                z_inicial = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto)[2]
+                referencia_z.reset()
+                referencia_z.add(medir_z(pose, ancho, alto), 1.0)
                 reinicios += 1
 
         if flujo:
@@ -57,7 +59,9 @@ def evaluar(video: str, carpeta_salida: Path = None):
             tiempos["gestos"].append(time.perf_counter() - t)
             eventos += [(i, e["mano"], e["gesto"]) for e in nuevos]
 
-            pos = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, z_inicial, ancho_t, alto_t)
+            if pose:
+                referencia_z.add(medir_z(pose, ancho, alto), flujo.escala)
+            pos = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, referencia_z.z_inicial, ancho_t, alto_t)
             ref = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto) if pose else (np.nan,) * 3
             filas.append((i, *pos, *ref, len(flujo.puntos)))
 

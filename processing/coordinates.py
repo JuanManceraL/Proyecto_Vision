@@ -1,5 +1,8 @@
 import math
-from typing import Tuple, Union
+from collections import deque
+from typing import Optional, Tuple, Union
+import numpy as np
+
 import config
 from detectors.face_detector import FaceData
 from detectors.head_pose_detector import HeadPoseData
@@ -56,3 +59,33 @@ def calcular_posicion_cabeza_flujo(
     posy = -(centro_px[1] - alto_frame / 2.0) * posz / focal + offset_cam_y_cm
 
     return float(posx), float(posy), float(posz)
+def calcular_distancia_iris(
+    face: HeadPoseData,
+    ancho_frame: int,
+    alto_frame: int,
+    fov_h_grados: float = config.FOV_H_GRADOS,
+    diametro_iris_cm: float = config.DIAMETRO_IRIS_CM
+) -> float:
+    # Pinhole con un objeto de tamaño conocido: z = focal * diámetro real / diámetro en píxeles
+    bordes = face.bordes_iris_norm * (ancho_frame, alto_frame)
+    horizontal = np.linalg.norm(bordes[:, 0] - bordes[:, 2], axis=1)
+    vertical = np.linalg.norm(bordes[:, 1] - bordes[:, 3], axis=1)
+    # El mayor diámetro es el que menos se acorta al girar la cabeza o al cerrar el párpado
+    diametro_px = max(float(horizontal.max()), float(vertical.max()), 1.0)
+    focal = (ancho_frame / 2.0) / math.tan(math.radians(fov_h_grados / 2.0))
+    return focal * diametro_iris_cm / diametro_px
+
+class DepthReference:
+    # Combina el flujo (relativo, suave) con medidas absolutas de Z (ruidosas): z * escala es constante
+    def __init__(self, muestras: int = config.MUESTRAS_Z):
+        self.medidas = deque(maxlen=muestras)
+
+    def reset(self):
+        self.medidas.clear()
+
+    def add(self, z_cm: float, escala: float):
+        self.medidas.append(z_cm * escala)
+
+    @property
+    def z_inicial(self) -> Optional[float]:
+        return float(np.median(self.medidas)) if self.medidas else None

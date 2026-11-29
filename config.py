@@ -40,6 +40,10 @@ ANCHO_PANTALLA_CM = 34.0
 ALTO_PANTALLA_CM = 19.0
 PROFUNDIDAD_ESCENA_CM = 50.0  # Qué tan "detrás" de la pantalla está la escena
 RES_SALIDA = (1280, 720)
+DIAMETRO_IRIS_CM = 1.17       # Casi constante entre personas adultas
+# Referencia absoluta de Z en modo flujo: "iris" (diámetro del iris) o "matriz" (pose 3D)
+REFERENCIA_Z = "matriz"
+MUESTRAS_Z = 30               # Medidas de Face Landmarker que se combinan con la mediana
 
 # --- Seguimiento clásico (vision/) --------------------------------------------
 NIVEL_TRABAJO = 2             # Reducciones de pirámide antes de seguir (1280x720 -> 320x180)

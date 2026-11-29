@@ -9,7 +9,8 @@ import config
 from detectors.face_detector import FaceTracker
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
-from processing.coordinates import calcular_posicion_cabeza_cm, calcular_posicion_cabeza_flujo
+from processing.coordinates import (DepthReference, calcular_distancia_iris, calcular_posicion_cabeza_cm,
+                                   calcular_posicion_cabeza_flujo)
 from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
 from processing.gestos import MotionGestureDetector
 from rendering.window_renderer import renderizar_ventana
@@ -19,6 +20,12 @@ from network.udp_sender import UDPSender
 from vision.filtros import bgr_a_gris
 from vision.piramide import piramide_gaussiana
 from vision.flujo_optico import gradientes_piramide
+
+
+def medir_z(face_data, ancho, alto):
+    if config.REFERENCIA_Z == "iris":
+        return calcular_distancia_iris(face_data, ancho, alto)
+    return calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)[2]
 
 
 def parse_source(valor: str):
@@ -81,7 +88,8 @@ def main():
     head_flow = HeadFlowTracker()
     gesture_detector = MotionGestureDetector()
     piramide_ant = gradientes_ant = None
-    z_inicial = None
+    referencia_z = DepthReference()
+    face_anterior = None
     gesto_reciente, frames_gesto = "", 0
 
     last_timestamp_ms = -1
@@ -124,10 +132,15 @@ def main():
                     x0, y0, x1, y1 = face_data.caja_norm
                     caja = (x0 * ancho_t, y0 * alto_t, x1 * ancho_t, y1 * alto_t)
                     if head_flow.initialize(piramide[0], color, caja):
-                        z_inicial = calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)[2]
+                        referencia_z.reset()
+                        referencia_z.add(medir_z(face_data, ancho, alto), 1.0)
 
                 if flujo:
-                    posicion = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, z_inicial, ancho_t, alto_t)
+                    # Cada resultado nuevo de Face Landmarker refina la referencia absoluta de Z
+                    if face_data is not None and face_data is not face_anterior:
+                        referencia_z.add(medir_z(face_data, ancho, alto), flujo.escala)
+                    posicion = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, referencia_z.z_inicial,
+                                                              ancho_t, alto_t)
                     eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide,
                                                       flujo.caja_px, flujo.velocidad_px)
                     if eventos:
@@ -137,6 +150,7 @@ def main():
                         dibujar_seguimiento(frame, flujo, ventanas, gesture_detector.velocidades,
                                             gesto_reciente if frames_gesto > 0 else "", ancho / ancho_t)
                 piramide_ant, gradientes_ant = piramide, gradientes
+                face_anterior = face_data
                 frames_gesto -= 1
 
             elif face_data and args.detector == "landmarker":

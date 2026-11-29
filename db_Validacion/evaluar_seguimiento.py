@@ -9,20 +9,24 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
-from main import preparar_piramide
+from main import medir_z, preparar_piramide
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
-from processing.coordinates import calcular_posicion_cabeza_flujo
+from detectors.hand_shape_detector import HandShapeTracker
+from processing.coordinates import DepthReference, calcular_posicion_cabeza_flujo
 from processing.pose import calcular_posicion_cabeza_matriz
-from processing.gestos import MotionGestureDetector
+from processing.gestos import MotionGestureDetector, asignar_formas
 from rendering.flow_overlay import dibujar_seguimiento
 
 def evaluar(video: str, carpeta_salida: Path = None):
     cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
-    piramide_ant = gradientes_ant = z_inicial = None
-    filas, eventos, tiempos = [], [], {"mediapipe": [], "piramide": [], "cabeza": [], "gestos": []}
+    hand_tracker = HandShapeTracker(asincrono=False)
+    formas_vistas = {}
+    piramide_ant = gradientes_ant = None
+    referencia_z = DepthReference()
+    filas, eventos, tiempos = [], [], {"mediapipe": [], "piramide": [], "cabeza": [], "manos": [], "gestos": []}
     reinicios = i = 0
 
     while True:
@@ -48,16 +52,29 @@ def evaluar(video: str, carpeta_salida: Path = None):
         elif pose:
             x0, y0, x1, y1 = pose.caja_norm
             if head_flow.initialize(piramide[0], color, (x0 * ancho_t, y0 * alto_t, x1 * ancho_t, y1 * alto_t)):
-                z_inicial = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto)[2]
+                referencia_z.reset()
+                referencia_z.add(medir_z(pose, ancho, alto), 1.0)
                 reinicios += 1
 
         if flujo:
-            t = time.perf_counter()
-            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px)
-            tiempos["gestos"].append(time.perf_counter() - t)
-            eventos += [(i, e["mano"], e["gesto"]) for e in nuevos]
+            manos = []
+            if gestos.activo or gestos.formas:
+                t = time.perf_counter()
+                imagen_mp = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                manos = hand_tracker.detect(imagen_mp, int(i * 1000 / fps))
+                tiempos["manos"].append(time.perf_counter() - t)
+            formas = asignar_formas(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
+            for lado, forma in formas.items():
+                formas_vistas[(lado, forma)] = formas_vistas.get((lado, forma), 0) + 1
 
-            pos = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, z_inicial, ancho_t, alto_t)
+            t = time.perf_counter()
+            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, formas)
+            tiempos["gestos"].append(time.perf_counter() - t)
+            eventos += [(i, e["mano"], e["gesto"] + (f" ({e['forma']})" if "forma" in e else "")) for e in nuevos]
+
+            if pose:
+                referencia_z.add(medir_z(pose, ancho, alto), flujo.escala)
+            pos = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, referencia_z.z_inicial, ancho_t, alto_t)
             ref = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto) if pose else (np.nan,) * 3
             filas.append((i, *pos, *ref, len(flujo.puntos)))
 
@@ -80,6 +97,8 @@ def evaluar(video: str, carpeta_salida: Path = None):
                   f"ruido {np.median(np.abs(np.diff(propio))):.2f} vs {np.median(np.abs(np.diff(ref))):.2f} cm/frame")
         print(f"  puntos seguidos: mediana {np.median(a[:, 7]):.0f}, mínimo {a[:, 7].min():.0f}")
     print("  tiempo medio por etapa: " + ", ".join(f"{k} {1000 * np.mean(v):.1f} ms" for k, v in tiempos.items() if v))
+    print(f"  Hand Landmarker activo en {len(tiempos['manos'])} frames; formas: "
+          + ", ".join(f"{l}:{f} {n}" for (l, f), n in sorted(formas_vistas.items())))
     print(f"  gestos ({len(eventos)}): " + ", ".join(f"f{f} {m}:{g}" for f, m, g in eventos))
     return a, eventos
 

@@ -1,14 +1,15 @@
 from typing import List
 import numpy as np
 
-from vision.filtros import convolucion_separable
-
 # Aproximación binomial de la Gaussiana (sigma ~ 1)
 KERNEL_PIRAMIDE = np.array([1, 4, 6, 4, 1], dtype=np.float32) / 16
 
 def reducir(img: np.ndarray) -> np.ndarray:
-    # Suavizar antes de submuestrear evita aliasing
-    return convolucion_separable(img, KERNEL_PIRAMIDE, KERNEL_PIRAMIDE)[::2, ::2]
+    # Suavizado Gaussiano separable evaluado solo en filas y columnas pares, las que sobreviven al submuestreo
+    alto, ancho = img.shape
+    p = np.pad(img.astype(np.float32, copy=False), 2, mode="reflect")
+    horizontal = sum(peso * p[:, i:i + ancho:2] for i, peso in enumerate(KERNEL_PIRAMIDE))
+    return sum(peso * horizontal[i:i + alto:2, :] for i, peso in enumerate(KERNEL_PIRAMIDE))
 
 def piramide_gaussiana(img: np.ndarray, niveles: int) -> List[np.ndarray]:
     piramide = [img.astype(np.float32, copy=False)]

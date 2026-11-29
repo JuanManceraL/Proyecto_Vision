@@ -19,13 +19,13 @@ def clasificar_cadena(
     trazos_saludo: int = config.TRAZOS_SALUDO,
     desplazamiento_min: float = config.DESPLAZAMIENTO_MIN_CARAS
 ) -> Optional[str]:
-    # Trazos horizontales consecutivos en sentidos opuestos forman un saludo
-    alternos = 1
+    # Trazos horizontales consecutivos en sentidos opuestos forman un saludo, en cualquier punto de la cadena
+    racha = mejor = 1
     for anterior, actual in zip(trazos, trazos[1:]):
-        if not (es_horizontal(anterior) and es_horizontal(actual) and anterior[0] * actual[0] < 0):
-            break
-        alternos += 1
-    if alternos >= trazos_saludo:
+        alterna = es_horizontal(anterior) and es_horizontal(actual) and anterior[0] * actual[0] < 0
+        racha = racha + 1 if alterna else 1
+        mejor = max(mejor, racha)
+    if mejor >= trazos_saludo:
         return "saludo"
 
     # Si no, solo cuenta el primer trazo; el resto suele ser el regreso de la mano
@@ -37,7 +37,8 @@ class MotionGestureDetector:
     def __init__(
         self,
         paso: int = config.PASO_REJILLA_GESTOS,
-        radio: int = config.RADIO_VENTANA_LK,
+        radio: int = config.RADIO_VENTANA_GESTOS,
+        iteraciones: int = config.ITERACIONES_GESTOS,
         umbral_px: float = config.UMBRAL_MOVIMIENTO_PX,
         umbral_textura: float = config.UMBRAL_TEXTURA,
         fraccion_min: float = config.FRACCION_MOVIMIENTO,
@@ -48,6 +49,7 @@ class MotionGestureDetector:
     ):
         self.paso = paso
         self.radio = radio
+        self.iteraciones = iteraciones
         self.umbral_px = umbral_px
         self.umbral_textura = umbral_textura
         self.fraccion_min = fraccion_min
@@ -88,12 +90,13 @@ class MotionGestureDetector:
             n_rejilla = len(rejilla)
 
             # Sin gradiente el flujo no se puede estimar: se descartan antes de Lucas-Kanade
-            gx, gy = gradientes_ant[0]
-            textura = np.abs(gx[ys.ravel(), xs.ravel()]) + np.abs(gy[ys.ravel(), xs.ravel()])
+            base = gradientes_ant[0]  # Canales: imagen, gx, gy
+            textura = np.abs(base[ys.ravel(), xs.ravel(), 1]) + np.abs(base[ys.ravel(), xs.ravel(), 2])
             rejilla = rejilla[textura > self.umbral_textura]
 
+            # Para la dirección de la mano basta una estimación gruesa
             nuevos, ok = lucas_kanade_piramidal(piramide_ant, piramide, rejilla, self.radio,
-                                                iteraciones=5, gradientes_ant=gradientes_ant)
+                                                self.iteraciones, gradientes_ant=gradientes_ant)
             desplazamiento = (nuevos - rejilla)[ok]
             # Se mueve la mano si no se mueve como el fondo (quieto) ni como la cabeza y el cuerpo
             moviendo = ((np.linalg.norm(desplazamiento, axis=1) > self.umbral_px)

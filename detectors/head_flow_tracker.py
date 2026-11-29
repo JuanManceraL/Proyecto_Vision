@@ -95,11 +95,12 @@ class HeadFlowTracker:
         if not self.activo:
             return None
 
-        nuevos, ok = lucas_kanade_piramidal(piramide_ant, piramide, self.puntos, self.radio,
-                                            self.iteraciones, gradientes_ant=gradientes_ant)
+        n = config.NIVELES_CABEZA
+        nuevos, ok = lucas_kanade_piramidal(piramide_ant[:n], piramide[:n], self.puntos, self.radio,
+                                            self.iteraciones, gradientes_ant=gradientes_ant[:n])
         # Verificación ida y vuelta: descarta puntos que no regresan a su origen
-        vuelta, ok_vuelta = lucas_kanade_piramidal(piramide, piramide_ant, nuevos, self.radio,
-                                                   self.iteraciones, gradientes_ant=gradientes)
+        vuelta, ok_vuelta = lucas_kanade_piramidal(piramide[:n], piramide_ant[:n], nuevos, self.radio,
+                                                   self.iteraciones, gradientes_ant=gradientes[:n])
         ok &= ok_vuelta & (np.linalg.norm(vuelta - self.puntos, axis=1) < self.umbral_ida_vuelta)
         if ok.sum() < self.min_puntos:
             self.activo = False

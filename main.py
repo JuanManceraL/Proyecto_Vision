@@ -70,7 +70,9 @@ def main():
 
     if args.detector in ("flujo", "landmarker"):
         face_tracker = HeadPoseTracker(model_path=str(config.FACE_LANDMARKER_PATH),
-                                       min_confidence=config.FACE_MIN_CONFIDENCE)
+                                       min_confidence=config.FACE_MIN_CONFIDENCE,
+                                       asincrono=config.MEDIAPIPE_ASINCRONO,
+                                       intervalo=config.INTERVALO_MEDIAPIPE if args.detector == "flujo" else 1)
     else:
         face_tracker = FaceTracker(model_path=str(config.FACE_MODEL_PATH),
                                    min_confidence=config.FACE_MIN_CONFIDENCE)

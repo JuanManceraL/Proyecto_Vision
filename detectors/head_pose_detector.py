@@ -21,11 +21,19 @@ class HeadPoseData:
     matriz: np.ndarray  # 4x4, cara canónica -> espacio de cámara (cm)
 
 class HeadPoseTracker:
-    def __init__(self, model_path: str = str(config.FACE_LANDMARKER_PATH), min_confidence: float = config.FACE_MIN_CONFIDENCE):
+    def __init__(self, model_path: str = str(config.FACE_LANDMARKER_PATH), min_confidence: float = config.FACE_MIN_CONFIDENCE,
+                 asincrono: bool = False, intervalo: int = 1):
+        # Asíncrono: MediaPipe corre en su propio hilo y detect() devuelve el último resultado disponible
+        self.asincrono = asincrono
+        # Con intervalo > 1 solo se procesa 1 de cada `intervalo` frames y se repite el último resultado
+        self.intervalo = intervalo
+        self.llamadas = 0
+        self.ultimo: Optional[HeadPoseData] = None
         base_options = python.BaseOptions(model_asset_path=model_path)
         options = vision.FaceLandmarkerOptions(
             base_options=base_options,
-            running_mode=vision.RunningMode.VIDEO,
+            running_mode=vision.RunningMode.LIVE_STREAM if asincrono else vision.RunningMode.VIDEO,
+            result_callback=self._al_recibir if asincrono else None,
             num_faces=1,
             min_face_detection_confidence=min_confidence,
             min_face_presence_confidence=min_confidence,
@@ -35,7 +43,19 @@ class HeadPoseTracker:
         self.detector = vision.FaceLandmarker.create_from_options(options)
 
     def detect(self, mp_image: mp.Image, timestamp_ms: int) -> Optional[HeadPoseData]:
-        result = self.detector.detect_for_video(mp_image, timestamp_ms)
+        self.llamadas += 1
+        if (self.llamadas - 1) % self.intervalo:
+            return self.ultimo
+        if self.asincrono:
+            self.detector.detect_async(mp_image, timestamp_ms)
+        else:
+            self.ultimo = self._convertir(self.detector.detect_for_video(mp_image, timestamp_ms))
+        return self.ultimo
+
+    def _al_recibir(self, result, output_image: mp.Image, timestamp_ms: int):
+        self.ultimo = self._convertir(result)
+
+    def _convertir(self, result) -> Optional[HeadPoseData]:
         if not result.face_landmarks or not result.facial_transformation_matrixes:
             return None
 

@@ -4,7 +4,8 @@ import numpy as np
 from vision.filtros import sobel
 
 def muestreo_bilineal(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    h, w = img.shape
+    # img puede ser (h, w) o (h, w, canales); con canales devuelve (..., canales)
+    h, w = img.shape[:2]
     x = np.clip(x, 0, w - 1.001)
     y = np.clip(y, 0, h - 1.001)
     x0 = x.astype(np.int32)  # x >= 0, truncar equivale a floor
@@ -14,15 +15,20 @@ def muestreo_bilineal(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarr
 
     # Indexación plana: más rápida que la indexación 2D
     idx = y0 * w + x0
-    plano = img.ravel()
-    sup_izq, sup_der = plano.take(idx), plano.take(idx + 1)
-    inf_izq, inf_der = plano.take(idx + w), plano.take(idx + w + 1)
+    plano = img.reshape(h * w, -1)
+    if img.ndim == 3:
+        ax, ay = ax[..., None], ay[..., None]
+    else:
+        plano = plano[:, 0]
+    sup_izq, sup_der = plano.take(idx, axis=0), plano.take(idx + 1, axis=0)
+    inf_izq, inf_der = plano.take(idx + w, axis=0), plano.take(idx + w + 1, axis=0)
     superior = sup_izq + ax * (sup_der - sup_izq)
     inferior = inf_izq + ax * (inf_der - inf_izq)
     return superior + ay * (inferior - superior)
 
-def gradientes_piramide(piramide: List[np.ndarray]) -> List[Tuple[np.ndarray, np.ndarray]]:
-    return [sobel(nivel) for nivel in piramide]
+def gradientes_piramide(piramide: List[np.ndarray]) -> List[np.ndarray]:
+    # Por nivel: imagen, gx y gy apilados para muestrearlos en una sola pasada
+    return [np.dstack((nivel, *sobel(nivel))) for nivel in piramide]
 
 def lucas_kanade_piramidal(
     piramide_ant: List[np.ndarray],
@@ -30,9 +36,9 @@ def lucas_kanade_piramidal(
     puntos: np.ndarray,
     radio: int = 4,
     iteraciones: int = 10,
-    eps: float = 0.01,
+    eps: float = 0.03,
     min_autovalor: float = 1.0,
-    gradientes_ant: Optional[List[Tuple[np.ndarray, np.ndarray]]] = None
+    gradientes_ant: Optional[List[np.ndarray]] = None
 ) -> Tuple[np.ndarray, np.ndarray]:
     # Devuelve (puntos_nuevos, estado). Vectorizado sobre todos los puntos (Bouguet, 2001)
     n = len(puntos)
@@ -50,14 +56,12 @@ def lucas_kanade_piramidal(
 
     for nivel in range(len(piramide_ant) - 1, -1, -1):
         p = puntos / (2.0 ** nivel)
-        img_i, img_j = piramide_ant[nivel], piramide_sig[nivel]
-        gx, gy = gradientes_ant[nivel]
+        img_j = piramide_sig[nivel]
 
         xs = p[:, :1] + dx
         ys = p[:, 1:] + dy
-        ix = muestreo_bilineal(gx, xs, ys)
-        iy = muestreo_bilineal(gy, xs, ys)
-        iw = muestreo_bilineal(img_i, xs, ys)
+        plantilla = muestreo_bilineal(gradientes_ant[nivel], xs, ys)
+        iw, ix, iy = plantilla[..., 0], plantilla[..., 1], plantilla[..., 2]
 
         gxx = (ix * ix).sum(1)
         gyy = (iy * iy).sum(1)
@@ -66,14 +70,20 @@ def lucas_kanade_piramidal(
         det_seguro = np.where(np.abs(det) < 1e-9, 1e-9, det)
 
         v = np.zeros_like(g)
+        activos = np.arange(n)
         for _ in range(iteraciones):
-            jw = muestreo_bilineal(img_j, xs + (g[:, :1] + v[:, :1]), ys + (g[:, 1:] + v[:, 1:]))
-            it = iw - jw
-            bx = (it * ix).sum(1)
-            by = (it * iy).sum(1)
-            eta = np.stack([(gyy * bx - gxy * by) / det_seguro, (gxx * by - gxy * bx) / det_seguro], axis=1)
-            v += eta
-            if np.max(np.abs(eta)) < eps:
+            # Solo se siguen iterando los puntos que no han convergido
+            pos = g[activos] + v[activos]
+            jw = muestreo_bilineal(img_j, xs[activos] + pos[:, :1], ys[activos] + pos[:, 1:])
+            it = iw[activos] - jw
+            bx = (it * ix[activos]).sum(1)
+            by = (it * iy[activos]).sum(1)
+            d = det_seguro[activos]
+            eta = np.stack([(gyy[activos] * bx - gxy[activos] * by) / d,
+                            (gxx[activos] * by - gxy[activos] * bx) / d], axis=1)
+            v[activos] += eta
+            activos = activos[np.abs(eta).max(1) >= eps]
+            if len(activos) == 0:
                 break
 
         if nivel == 0:

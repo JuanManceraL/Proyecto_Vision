@@ -1,0 +1,91 @@
+"""Evalúa el seguimiento clásico frente a la matriz de Face Landmarker y lista los gestos detectados."""
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import mediapipe as mp
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import config
+from main import preparar_piramide
+from detectors.head_pose_detector import HeadPoseTracker
+from detectors.head_flow_tracker import HeadFlowTracker
+from processing.coordinates import calcular_posicion_cabeza_flujo
+from processing.pose import calcular_posicion_cabeza_matriz
+from processing.gestos import MotionGestureDetector
+from rendering.flow_overlay import dibujar_seguimiento
+
+def evaluar(video: str, carpeta_salida: Path = None):
+    cap = cv2.VideoCapture(str(config.ASSETS_DIR / video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
+    piramide_ant = gradientes_ant = z_inicial = None
+    filas, eventos, tiempos = [], [], {"mediapipe": [], "piramide": [], "cabeza": [], "gestos": []}
+    reinicios = i = 0
+
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        alto, ancho = frame.shape[:2]
+
+        t = time.perf_counter()
+        pose = pose_tracker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), int(i * 1000 / fps))
+        tiempos["mediapipe"].append(time.perf_counter() - t)
+
+        t = time.perf_counter()
+        piramide, gradientes, color = preparar_piramide(frame)
+        tiempos["piramide"].append(time.perf_counter() - t)
+        alto_t, ancho_t = piramide[0].shape
+
+        flujo = None
+        t = time.perf_counter()
+        if head_flow.activo and piramide_ant is not None:
+            flujo = head_flow.update(piramide_ant, gradientes_ant, piramide, gradientes, color)
+            tiempos["cabeza"].append(time.perf_counter() - t)
+        elif pose:
+            x0, y0, x1, y1 = pose.caja_norm
+            if head_flow.initialize(piramide[0], color, (x0 * ancho_t, y0 * alto_t, x1 * ancho_t, y1 * alto_t)):
+                z_inicial = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto)[2]
+                reinicios += 1
+
+        if flujo:
+            t = time.perf_counter()
+            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px)
+            tiempos["gestos"].append(time.perf_counter() - t)
+            eventos += [(i, e["mano"], e["gesto"]) for e in nuevos]
+
+            pos = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, z_inicial, ancho_t, alto_t)
+            ref = calcular_posicion_cabeza_matriz(pose.matriz, ancho, alto) if pose else (np.nan,) * 3
+            filas.append((i, *pos, *ref, len(flujo.puntos)))
+
+            if carpeta_salida and i % 60 == 0:
+                ventanas = gestos.ventanas(flujo.caja_px, ancho_t, alto_t)
+                imagen = dibujar_seguimiento(frame.copy(), flujo, ventanas, gestos.velocidades, "", ancho / ancho_t)
+                cv2.imwrite(str(carpeta_salida / f"{Path(video).stem}_{i:04d}.jpg"), cv2.resize(imagen, None, fx=0.5, fy=0.5))
+
+        piramide_ant, gradientes_ant = piramide, gradientes
+        i += 1
+
+    a = np.array(filas)
+    print(f"\n== {video}: {i} frames, seguimiento activo en {len(a)} ({100 * len(a) / i:.0f}%), inicializaciones {reinicios}")
+    if len(a):
+        validos = ~np.isnan(a[:, 4])
+        for k, eje in enumerate("xyz"):
+            propio, ref = a[validos, 1 + k], a[validos, 4 + k]
+            print(f"  {eje}: clásico {propio.mean():7.1f}±{propio.std():5.1f}  matriz {ref.mean():7.1f}±{ref.std():5.1f}  "
+                  f"corr {np.corrcoef(propio, ref)[0, 1]:.3f}  error medio {np.mean(np.abs(propio - ref)):5.1f} cm  "
+                  f"ruido {np.median(np.abs(np.diff(propio))):.2f} vs {np.median(np.abs(np.diff(ref))):.2f} cm/frame")
+        print(f"  puntos seguidos: mediana {np.median(a[:, 7]):.0f}, mínimo {a[:, 7].min():.0f}")
+    print("  tiempo medio por etapa: " + ", ".join(f"{k} {1000 * np.mean(v):.1f} ms" for k, v in tiempos.items() if v))
+    print(f"  gestos ({len(eventos)}): " + ", ".join(f"f{f} {m}:{g}" for f, m, g in eventos))
+    return a, eventos
+
+if __name__ == "__main__":
+    salida = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if salida:
+        salida.mkdir(parents=True, exist_ok=True)
+    for video in ("video_mov.mp4", "vid_manos.mp4", "vid_ambos.mp4"):
+        evaluar(video, salida)

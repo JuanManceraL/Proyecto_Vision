@@ -37,3 +37,22 @@ def calcular_posicion_cabeza_cm(
     posy = (dy * alto_visible_cm) - offset_cam_y_cm
 
     return posx, posy, posz
+
+def calcular_posicion_cabeza_flujo(
+    centro_px: Tuple[float, float],
+    escala: float,
+    z_inicial_cm: float,
+    ancho_frame: int,
+    alto_frame: int,
+    fov_h_grados: float = config.FOV_H_GRADOS,
+    offset_cam_y_cm: float = config.OFFSET_CAM_Y_CM
+) -> Tuple[float, float, float]:
+    # Pinhole: el tamaño aparente es inversamente proporcional a la distancia
+    posz = z_inicial_cm / max(escala, 1e-3)
+    focal = (ancho_frame / 2.0) / math.tan(math.radians(fov_h_grados / 2.0))
+
+    # Retroproyección del centro de la cara; x positivo = derecha del usuario, y positivo = arriba
+    posx = -(centro_px[0] - ancho_frame / 2.0) * posz / focal
+    posy = -(centro_px[1] - alto_frame / 2.0) * posz / focal + offset_cam_y_cm
+
+    return float(posx), float(posy), float(posz)

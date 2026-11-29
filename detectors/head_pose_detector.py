@@ -17,6 +17,7 @@ class HeadPoseData:
     ojo_izq_norm: Tuple[float, float]
     ojo_der_norm: Tuple[float, float]
     nariz_norm: Tuple[float, float]
+    caja_norm: Tuple[float, float, float, float]  # x0, y0, x1, y1 de la malla
     matriz: np.ndarray  # 4x4, cara canónica -> espacio de cámara (cm)
 
 class HeadPoseTracker:
@@ -39,10 +40,13 @@ class HeadPoseTracker:
             return None
 
         puntos = result.face_landmarks[0]
+        xs = [p.x for p in puntos]
+        ys = [p.y for p in puntos]
         return HeadPoseData(
             ojo_izq_norm=(puntos[IRIS_IZQ].x, puntos[IRIS_IZQ].y),
             ojo_der_norm=(puntos[IRIS_DER].x, puntos[IRIS_DER].y),
             nariz_norm=(puntos[PUNTA_NARIZ].x, puntos[PUNTA_NARIZ].y),
+            caja_norm=(min(xs), min(ys), max(xs), max(ys)),
             matriz=np.array(result.facial_transformation_matrixes[0])
         )
 

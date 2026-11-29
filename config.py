@@ -22,8 +22,9 @@ ESCENARIO_PATH = ASSETS_DIR / "Escenario.jpg"
 CAMERA_SOURCE = 1
 
 # --- Detector de rostro ------------------------------------------------------
+# "flujo": Face Landmarker inicializa y da la rotación; la posición y los gestos salen de vision/.
 # "landmarker": posición y rotación (Face Landmarker). "blazeface": solo posición.
-DETECTOR = "landmarker"
+DETECTOR = "flujo"
 # Origen de x, y, z con landmarker: "matriz" (pose 3D) u "ojos" (distancia entre ojos corregida por yaw)
 FUENTE_POSICION = "matriz"
 FACE_MIN_CONFIDENCE = 0.7
@@ -37,6 +38,31 @@ ANCHO_PANTALLA_CM = 34.0
 ALTO_PANTALLA_CM = 19.0
 PROFUNDIDAD_ESCENA_CM = 50.0  # Qué tan "detrás" de la pantalla está la escena
 RES_SALIDA = (1280, 720)
+
+# --- Seguimiento clásico (vision/) --------------------------------------------
+NIVEL_TRABAJO = 2             # Reducciones de pirámide antes de seguir (1280x720 -> 320x180)
+NIVELES_PIRAMIDE = 3          # Niveles de Lucas-Kanade sobre la imagen de trabajo
+RADIO_VENTANA_LK = 4          # Ventana de 9x9
+ITERACIONES_LK = 10
+UMBRAL_IDA_VUELTA_PX = 1.0
+MAX_PUNTOS = 60
+MIN_PUNTOS = 12
+CALIDAD_HARRIS = 0.01
+DISTANCIA_MIN_ESQUINAS = 4.0
+INTERVALO_RESIEMBRA = 15      # Frames entre detecciones de esquinas
+UMBRAL_PIEL = 3.0             # Distancia de Mahalanobis máxima en (Cr, Cb)
+
+# --- Gestos por movimiento ------------------------------------------------------
+PASO_REJILLA_GESTOS = 8       # Separación de los puntos de flujo en las ventanas laterales (px de trabajo)
+UMBRAL_MOVIMIENTO_PX = 1.0    # Velocidad mínima por frame para considerar un punto en movimiento
+UMBRAL_TEXTURA = 2.0          # |gx| + |gy| mínimo para seguir un punto de la rejilla
+FRACCION_MOVIMIENTO = 0.08    # Fracción de la ventana que debe moverse
+FRAMES_QUIETUD = 3            # Frames quietos que cierran un trazo
+MAX_FRAMES_GESTO = 45
+TRAZO_MIN_CARAS = 0.8         # Desplazamiento mínimo de un trazo, en anchos de cara
+DESPLAZAMIENTO_MIN_CARAS = 1.5  # Desplazamiento mínimo de un deslizamiento
+TRAZOS_SALUDO = 3             # Trazos horizontales alternos que forman un saludo
+FRAMES_ESPERA_CADENA = 25     # Frames sin trazos nuevos que cierran la cadena
 
 # --- Red ---------------------------------------------------------------------
 UDP_IP = "127.0.0.1"

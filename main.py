@@ -8,11 +8,17 @@ import mediapipe as mp
 import config
 from detectors.face_detector import FaceTracker
 from detectors.head_pose_detector import HeadPoseTracker
-from processing.coordinates import calcular_posicion_cabeza_cm
+from detectors.head_flow_tracker import HeadFlowTracker
+from processing.coordinates import calcular_posicion_cabeza_cm, calcular_posicion_cabeza_flujo
 from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
+from processing.gestos import MotionGestureDetector
 from rendering.window_renderer import renderizar_ventana
 from rendering.pose_overlay import dibujar_pose_cabeza
+from rendering.flow_overlay import dibujar_seguimiento
 from network.udp_sender import UDPSender
+from vision.filtros import bgr_a_gris
+from vision.piramide import piramide_gaussiana
+from vision.flujo_optico import gradientes_piramide
 
 
 def parse_source(valor: str):
@@ -29,13 +35,23 @@ def parse_args():
                         help="Índice de cámara (ej. 0) o ruta a video (ej. Elem_Prueba/video_mov.mp4)")
     parser.add_argument("--render", action="store_true",
                         help="Muestra la ventana con el efecto de paralaje (renderizado en Python)")
-    parser.add_argument("--detector", choices=("landmarker", "blazeface"), default=config.DETECTOR,
-                        help="landmarker: posición y rotación; blazeface: solo posición")
+    parser.add_argument("--detector", choices=("flujo", "landmarker", "blazeface"), default=config.DETECTOR,
+                        help="flujo: seguimiento clásico + gestos; landmarker: posición y rotación; blazeface: solo posición")
     parser.add_argument("--posicion", choices=("matriz", "ojos"), default=config.FUENTE_POSICION,
                         help="Origen de x, y, z con landmarker")
     parser.add_argument("--debug", action="store_true",
                         help="Dibuja los ejes de la cabeza y los valores sobre el frame")
     return parser.parse_args()
+
+
+def preparar_piramide(frame):
+    # El primer nivel se submuestrea directo: suavizar a resolución completa es el paso más caro
+    gris = bgr_a_gris(frame[::2, ::2])
+    trabajo = piramide_gaussiana(gris, config.NIVEL_TRABAJO)[-1]
+    piramide = piramide_gaussiana(trabajo, config.NIVELES_PIRAMIDE)
+    paso = 2 ** config.NIVEL_TRABAJO
+    color = frame[::paso, ::paso]  # Solo para estadísticas de color de piel
+    return piramide, gradientes_piramide(piramide), color
 
 
 def main():
@@ -52,13 +68,19 @@ def main():
             raise SystemExit(f"No se pudo cargar la imagen de escenario: {config.ESCENARIO_PATH}")
         cv2.namedWindow("Ventana", cv2.WINDOW_NORMAL)
 
-    if args.detector == "landmarker":
+    if args.detector in ("flujo", "landmarker"):
         face_tracker = HeadPoseTracker(model_path=str(config.FACE_LANDMARKER_PATH),
                                        min_confidence=config.FACE_MIN_CONFIDENCE)
     else:
         face_tracker = FaceTracker(model_path=str(config.FACE_MODEL_PATH),
                                    min_confidence=config.FACE_MIN_CONFIDENCE)
     udp_sender = UDPSender(ip=config.UDP_IP, port=config.UDP_PORT)
+
+    head_flow = HeadFlowTracker()
+    gesture_detector = MotionGestureDetector()
+    piramide_ant = gradientes_ant = None
+    z_inicial = None
+    gesto_reciente, frames_gesto = "", 0
 
     last_timestamp_ms = -1
     frame_count = 0
@@ -82,26 +104,63 @@ def main():
             # Obtener datos del detector de rostro
             face_data = face_tracker.detect(mp_image, timestamp_ms)
 
-            if face_data:
-                paquete = {"frame": frame_count}
+            posicion = rotacion = None
+            eventos = []
 
-                if args.detector == "landmarker":
-                    yaw, pitch, roll = calcular_rotacion_cabeza(face_data.matriz)
-                    if args.posicion == "matriz":
-                        x, y, z = calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)
-                    else:
-                        x, y, z = calcular_posicion_cabeza_cm(face_data, ancho, alto, yaw_grados=yaw)
-                    paquete.update({"yaw": round(yaw, 3), "pitch": round(pitch, 3), "roll": round(roll, 3)})
+            if face_data and args.detector != "blazeface":
+                rotacion = calcular_rotacion_cabeza(face_data.matriz)
 
+            if args.detector == "flujo":
+                piramide, gradientes, color = preparar_piramide(frame)
+                alto_t, ancho_t = piramide[0].shape
+
+                flujo = None
+                if head_flow.activo and piramide_ant is not None:
+                    flujo = head_flow.update(piramide_ant, gradientes_ant, piramide, gradientes, color)
+                elif face_data:
+                    # Face Landmarker solo (re)inicializa el seguimiento
+                    x0, y0, x1, y1 = face_data.caja_norm
+                    caja = (x0 * ancho_t, y0 * alto_t, x1 * ancho_t, y1 * alto_t)
+                    if head_flow.initialize(piramide[0], color, caja):
+                        z_inicial = calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)[2]
+
+                if flujo:
+                    posicion = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, z_inicial, ancho_t, alto_t)
+                    eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide,
+                                                      flujo.caja_px, flujo.velocidad_px)
+                    if eventos:
+                        gesto_reciente, frames_gesto = f"{eventos[-1]['mano']}: {eventos[-1]['gesto']}", 30
                     if args.debug:
-                        dibujar_pose_cabeza(frame, face_data, (x, y, z), (yaw, pitch, roll))
-                else:
-                    x, y, z = calcular_posicion_cabeza_cm(face_data, ancho, alto)
+                        ventanas = gesture_detector.ventanas(flujo.caja_px, ancho_t, alto_t)
+                        dibujar_seguimiento(frame, flujo, ventanas, gesture_detector.velocidades,
+                                            gesto_reciente if frames_gesto > 0 else "", ancho / ancho_t)
+                piramide_ant, gradientes_ant = piramide, gradientes
+                frames_gesto -= 1
 
+            elif face_data and args.detector == "landmarker":
+                if args.posicion == "matriz":
+                    posicion = calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)
+                else:
+                    posicion = calcular_posicion_cabeza_cm(face_data, ancho, alto, yaw_grados=rotacion[0])
+
+            elif face_data:
+                posicion = calcular_posicion_cabeza_cm(face_data, ancho, alto)
+
+            if args.debug and face_data and posicion and rotacion:
+                dibujar_pose_cabeza(frame, face_data, posicion, rotacion)
+
+            if posicion:
+                x, y, z = posicion
                 if imagen is not None:
                     cv2.imshow("Ventana", renderizar_ventana(imagen, x, y, z))
 
+                paquete = {"frame": frame_count}
+                if rotacion:
+                    yaw, pitch, roll = rotacion
+                    paquete.update({"yaw": round(yaw, 3), "pitch": round(pitch, 3), "roll": round(roll, 3)})
                 paquete.update({"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)})
+                if eventos:
+                    paquete["gestos"] = eventos
                 udp_sender.send(paquete)
 
             frame_count += 1

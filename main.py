@@ -13,7 +13,9 @@ from detectors.hand_shape_detector import HandShapeTracker
 from processing.coordinates import (DepthReference, calcular_distancia_iris, calcular_posicion_cabeza_cm,
                                    calcular_posicion_cabeza_flujo)
 from processing.pose import calcular_posicion_cabeza_matriz, calcular_rotacion_cabeza
-from processing.gestos import MotionGestureDetector, asignar_formas
+from processing.gestos import MotionGestureDetector, asignar_manos
+from processing.gestos_faciales import FacialGestureDetector
+from processing.suavizado import PoseSmoother
 from rendering.window_renderer import renderizar_ventana
 from rendering.pose_overlay import dibujar_pose_cabeza
 from rendering.flow_overlay import dibujar_seguimiento
@@ -27,6 +29,19 @@ def medir_z(face_data, ancho, alto):
     if config.REFERENCIA_Z == "iris":
         return calcular_distancia_iris(face_data, ancho, alto)
     return calcular_posicion_cabeza_matriz(face_data.matriz, ancho, alto)[2]
+
+
+ETIQUETAS_CARA = {"sacar_lengua": "lengua", "boca_abierta": "boca", "sonrisa": "sonrisa",
+                  "cejas_arriba": "cejas", "guino_izquierdo": "guino izq", "guino_derecho": "guino der"}
+
+
+def describir_mano(lado, mano):
+    datos = {"mano": lado}
+    if mano.forma:
+        datos["forma"] = mano.forma
+    if mano.forma != "cerrada":  # Con el puño la distancia pulgar-índice no significa nada
+        datos["pinza"] = round(mano.pinza, 3)
+    return datos
 
 
 def parse_source(valor: str):
@@ -95,6 +110,8 @@ def main():
     piramide_ant = gradientes_ant = None
     referencia_z = DepthReference()
     face_anterior = None
+    suavizado = PoseSmoother() if config.SUAVIZADO else None
+    gestos_cara = FacialGestureDetector() if args.detector != "blazeface" else None
     gesto_reciente, frames_gesto = "", 0
 
     last_timestamp_ms = -1
@@ -120,6 +137,9 @@ def main():
 
             # Obtener datos del detector de rostro
             face_data = face_tracker.detect(mp_image, timestamp_ms)
+            # Con intervalo o modo asíncrono detect() repite el último resultado; solo uno nuevo es una medida
+            cara_nueva = face_data is not None and face_data is not face_anterior
+            face_anterior = face_data
 
             posicion = rotacion = None
             eventos = []
@@ -144,17 +164,17 @@ def main():
 
                 if flujo:
                     # Cada resultado nuevo de Face Landmarker refina la referencia absoluta de Z
-                    if face_data is not None and face_data is not face_anterior:
+                    if cara_nueva:
                         referencia_z.add(medir_z(face_data, ancho, alto), flujo.escala)
                     posicion = calcular_posicion_cabeza_flujo(flujo.centro_px, flujo.escala, referencia_z.z_inicial,
                                                               ancho_t, alto_t)
-                    # Hand Landmarker solo corre mientras hay una mano en movimiento o visible en las ventanas
+                    # Gesture Recognizer solo corre mientras hay una mano en movimiento o visible en las ventanas
                     manos = []
-                    if gesture_detector.activo or gesture_detector.formas:
+                    if gesture_detector.activo or gesture_detector.manos:
                         manos = hand_tracker.detect(mp_image, timestamp_ms)
                     ventanas = gesture_detector.ventanas(flujo.caja_px, ancho_t, alto_t)
                     eventos = gesture_detector.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px,
-                                                      flujo.velocidad_px, t, asignar_formas(manos, ventanas, ancho_t, alto_t))
+                                                      flujo.velocidad_px, t, asignar_manos(manos, ventanas, ancho_t, alto_t))
                     if eventos:
                         gesto_reciente, frames_gesto = f"{eventos[-1]['mano']}: {eventos[-1]['gesto']}", 30
                     if args.debug:
@@ -162,7 +182,6 @@ def main():
                                             gesto_reciente if frames_gesto > 0 else "", ancho / ancho_t,
                                             gesture_detector.formas)
                 piramide_ant, gradientes_ant = piramide, gradientes
-                face_anterior = face_data
                 frames_gesto -= 1
 
             elif face_data and args.detector == "landmarker":
@@ -173,6 +192,18 @@ def main():
 
             elif face_data:
                 posicion = calcular_posicion_cabeza_cm(face_data, ancho, alto)
+
+            if gestos_cara and cara_nueva and face_data.expresiones:
+                eventos_cara = gestos_cara.update(face_data.expresiones, face_data.lengua, t)
+                eventos = eventos + eventos_cara
+                if eventos_cara:
+                    gesto_reciente, frames_gesto = eventos_cara[-1]["gesto"], 30
+            if args.debug and gestos_cara and gestos_cara.medidas:
+                texto = "  ".join(f"{ETIQUETAS_CARA[g]} {v:.2f}" for g, v in gestos_cara.medidas.items())
+                cv2.putText(frame, texto, (10, frame.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+
+            if suavizado:
+                posicion, rotacion = suavizado.update(t, posicion, rotacion if cara_nueva else None)
 
             if args.debug and face_data and posicion and rotacion:
                 dibujar_pose_cabeza(frame, face_data, posicion, rotacion)
@@ -189,8 +220,8 @@ def main():
                 paquete.update({"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)})
                 if eventos:
                     paquete["gestos"] = eventos
-                if args.detector == "flujo" and gesture_detector.formas:
-                    paquete["manos"] = [{"mano": lado, "forma": forma} for lado, forma in gesture_detector.formas.items()]
+                if args.detector == "flujo" and gesture_detector.manos:
+                    paquete["manos"] = [describir_mano(lado, mano) for lado, mano in gesture_detector.manos.items()]
                 udp_sender.send(paquete)
 
             frame_count += 1

@@ -15,7 +15,8 @@ from detectors.head_flow_tracker import HeadFlowTracker
 from detectors.hand_shape_detector import HandShapeTracker
 from processing.coordinates import DepthReference, calcular_posicion_cabeza_flujo
 from processing.pose import calcular_posicion_cabeza_matriz
-from processing.gestos import MotionGestureDetector, asignar_formas
+from processing.gestos import MotionGestureDetector, asignar_manos
+from processing.gestos_faciales import FacialGestureDetector
 from rendering.flow_overlay import dibujar_seguimiento
 
 def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
@@ -24,6 +25,8 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     pose_tracker, head_flow, gestos = HeadPoseTracker(), HeadFlowTracker(), MotionGestureDetector()
     hand_tracker = HandShapeTracker(asincrono=False)
+    gestos_cara = FacialGestureDetector()
+    maximos_cara = {}
     formas_vistas = {}
     piramide_ant = gradientes_ant = None
     referencia_z = DepthReference()
@@ -42,6 +45,11 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
         t = time.perf_counter()
         pose = pose_tracker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), int(i * 1000 / fps))
         tiempos["mediapipe"].append(time.perf_counter() - t)
+
+        if pose and pose.expresiones:
+            eventos += [(i, "cara", e["gesto"]) for e in gestos_cara.update(pose.expresiones, pose.lengua, i / fps)]
+            for g, v in gestos_cara.medidas.items():
+                maximos_cara[g] = max(maximos_cara.get(g, 0.0), v)
 
         t = time.perf_counter()
         piramide, gradientes, color = preparar_piramide(frame)
@@ -62,17 +70,17 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
 
         if flujo:
             manos = []
-            if gestos.activo or gestos.formas:
+            if gestos.activo or gestos.manos:
                 t = time.perf_counter()
                 imagen_mp = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 manos = hand_tracker.detect(imagen_mp, int(i * 1000 / fps))
                 tiempos["manos"].append(time.perf_counter() - t)
-            formas = asignar_formas(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
-            for lado, forma in formas.items():
-                formas_vistas[(lado, forma)] = formas_vistas.get((lado, forma), 0) + 1
+            asignadas = asignar_manos(manos, gestos.ventanas(flujo.caja_px, ancho_t, alto_t), ancho_t, alto_t)
+            for lado, mano in asignadas.items():
+                formas_vistas[(lado, mano.forma)] = formas_vistas.get((lado, mano.forma), 0) + 1
 
             t = time.perf_counter()
-            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps, formas)
+            nuevos = gestos.update(piramide_ant, gradientes_ant, piramide, flujo.caja_px, flujo.velocidad_px, i / fps, asignadas)
             tiempos["gestos"].append(time.perf_counter() - t)
             eventos += [(i, e["mano"], e["gesto"] + (f" ({e['forma']})" if "forma" in e else "")) for e in nuevos]
 
@@ -102,8 +110,9 @@ def evaluar(video: str, carpeta_salida: Path = None, paso: int = 1):
                   f"ruido {np.median(np.abs(np.diff(propio))):.2f} vs {np.median(np.abs(np.diff(ref))):.2f} cm/frame")
         print(f"  puntos seguidos: mediana {np.median(a[:, 7]):.0f}, mínimo {a[:, 7].min():.0f}")
     print("  tiempo medio por etapa: " + ", ".join(f"{k} {1000 * np.mean(v):.1f} ms" for k, v in tiempos.items() if v))
-    print(f"  Hand Landmarker activo en {len(tiempos['manos'])} frames; formas: "
-          + ", ".join(f"{l}:{f} {n}" for (l, f), n in sorted(formas_vistas.items())))
+    print(f"  Gesture Recognizer activo en {len(tiempos['manos'])} frames; formas: "
+          + ", ".join(f"{l}:{f} {n}" for (l, f), n in sorted(formas_vistas.items(), key=str)))
+    print(f"  máximo de cada medida facial: " + ", ".join(f"{g} {v:.2f}" for g, v in maximos_cara.items()))
     print(f"  gestos ({len(eventos)}): " + ", ".join(f"f{f} {m}:{g}" for f, m, g in eventos))
     return a, eventos
 

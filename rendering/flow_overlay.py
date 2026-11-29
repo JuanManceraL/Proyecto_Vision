@@ -12,9 +12,11 @@ def dibujar_seguimiento(frame, flujo: FlowHeadData, ventanas, velocidades, gesto
     cv2.rectangle(frame, a_frame(x0, y0), a_frame(x1, y1), (0, 255, 0), 2)
     cv2.circle(frame, a_frame(*flujo.centro_px), 6, (0, 0, 255), -1)
 
-    for lado, (x0, y0, x1, y1) in ventanas.items():
+    for lado, rectangulos in ventanas.items():
         activa = velocidades.get(lado) is not None
-        cv2.rectangle(frame, a_frame(x0, y0), a_frame(x1, y1), (0, 165, 255) if activa else (128, 128, 128), 2)
+        for x0, y0, x1, y1 in rectangulos:
+            cv2.rectangle(frame, a_frame(x0, y0), a_frame(x1, y1), (0, 165, 255) if activa else (128, 128, 128), 2)
+        x0, y0, x1, y1 = rectangulos[0]
         if activa:
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             vx, vy = velocidades[lado] * 10

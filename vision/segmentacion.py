@@ -22,8 +22,19 @@ class SkinModel:
         cov = np.cov(muestras.T) + np.eye(2) * 1e-3  # Evita covarianza singular
         self.cov_inv = np.linalg.inv(cov)
 
-    def segment(self, ycrcb: np.ndarray) -> np.ndarray:
-        # Umbral sobre la distancia de Mahalanobis al color de piel aprendido
+    def distancia2(self, ycrcb: np.ndarray) -> np.ndarray:
+        # Distancia de Mahalanobis al cuadrado al color de piel aprendido
         d = ycrcb[..., 1:] - self.media
-        m2 = np.einsum("...i,ij,...j->...", d, self.cov_inv, d)
-        return m2 < self.umbral ** 2
+        return np.einsum("...i,ij,...j->...", d, self.cov_inv, d)
+
+    def segment(self, ycrcb: np.ndarray) -> np.ndarray:
+        return self.distancia2(ycrcb) < self.umbral ** 2
+
+    def update(self, ycrcb: np.ndarray, alfa: float, umbral: float) -> bool:
+        # Promedio exponencial con muestras nuevas; las lejanas al modelo (fondo, pelo) no cuentan
+        muestras = ycrcb[..., 1:][self.distancia2(ycrcb) < umbral ** 2]
+        if len(muestras) < 20:
+            return False
+        # Solo se mueve el centro: un cambio de luz desplaza el color de la piel, pero no cambia su dispersión
+        self.media = (1 - alfa) * self.media + alfa * muestras.mean(0)
+        return True

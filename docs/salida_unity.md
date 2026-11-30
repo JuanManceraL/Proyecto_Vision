@@ -116,6 +116,15 @@ forma. Un saludo hecho con el puño cerrado se descarta.
 de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` elige la medida: `matriz` (pose 3D) o
 `iris` (diámetro del iris de 11.7 mm).
 
+La escala de `x, y, z` depende del campo de visión de la cámara. `db_Validacion/calibrar_camara.py` lo mide con la cara a
+distancias conocidas (por defecto 50, 80 y 110 cm, medidas con cinta de la cámara a los ojos), elige la referencia de
+`z` que mejor mantiene la proporción con la distancia real y lo guarda en `calibracion_camara.json`, que `config.py`
+carga en lugar de `FOV_H_GRADOS` y `REFERENCIA_Z`.
+
+Antes del seguimiento, la imagen de trabajo se ecualiza con CLAHE (`ECUALIZAR` en `config.py`) y el color se escala con
+la misma ganancia, lo que mantiene puntos y piel detectables con poca luz. El modelo de piel actualiza su color medio en
+cada resiembra (`ADAPTACION_PIEL`) para seguir cambios lentos de iluminación.
+
 `FUENTE_POSICION` en `config.py` (o `--posicion`) elige cómo se calculan `x, y, z` con el landmarker:
 
 - `matriz`: traslación de la matriz de pose de MediaPipe, con Z corregida al `FOV_H_GRADOS` de la cámara.
@@ -132,5 +141,6 @@ de las últimas `MUESTRAS_Z` medidas fija la escala absoluta. `REFERENCIA_Z` eli
 - Los gestos faciales no aparecen en los videos de prueba: los umbrales solo están comprobados para que no salten con la cara en reposo. La lengua depende de la iluminación y no se ha probado.
 - Si la rotación no llega en un paquete, `JsonUtility` deja `yaw`, `pitch`, `roll` en 0: conviene conservar el último valor.
 - Posición y rotación pasan por un filtro de Kalman (`SUAVIZADO` en `config.py`). En los frames sin medida nueva de Face Landmarker la rotación es la predicción del filtro; si no hay medidas durante más de 0.3 s deja de enviarse.
-- La escala de `z` depende de `FOV_H_GRADOS`, que no se ha medido para ninguna cámara; `iris` da ~9% menos que `matriz`.
+- La escala de `z` depende de `FOV_H_GRADOS`; mientras no exista `calibracion_camara.json` se usa el valor supuesto de 65°, con el que `iris` da ~9% menos que `matriz`.
+- La ecualización cuesta unos milisegundos por frame. Con buena luz no cambia el resultado y se puede desactivar con `ECUALIZAR = False`.
 - Los rangos de ángulos medidos en `Elem_Prueba/video_mov.mp4`: yaw −25° a 21°, pitch −10° a 6°, roll −19° a 14°.

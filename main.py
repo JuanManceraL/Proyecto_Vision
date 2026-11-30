@@ -22,6 +22,7 @@ from rendering.flow_overlay import dibujar_seguimiento
 from network.udp_sender import UDPSender
 from vision.filtros import bgr_a_gris
 from vision.piramide import piramide_gaussiana
+from vision.ecualizacion import AdaptiveEqualizer
 from vision.flujo_optico import gradientes_piramide
 
 
@@ -69,13 +70,21 @@ def parse_args():
     return parser.parse_args()
 
 
-def preparar_piramide(frame):
+def crear_ecualizador():
+    if not config.ECUALIZAR:
+        return None
+    return AdaptiveEqualizer(config.LIMITE_CLAHE, config.CELDAS_CLAHE, config.ALFA_CLAHE, config.MAX_GANANCIA_CLAHE)
+
+
+def preparar_piramide(frame, ecualizador=None):
     # El primer nivel se submuestrea directo: suavizar a resolución completa es el paso más caro
     gris = bgr_a_gris(frame[::2, ::2])
     trabajo = piramide_gaussiana(gris, config.NIVEL_TRABAJO)[-1]
-    piramide = piramide_gaussiana(trabajo, config.NIVELES_PIRAMIDE)
     paso = 2 ** config.NIVEL_TRABAJO
     color = frame[::paso, ::paso]  # Solo para estadísticas de color de piel
+    if ecualizador:
+        trabajo, color = ecualizador.apply(trabajo, color)
+    piramide = piramide_gaussiana(trabajo, config.NIVELES_PIRAMIDE)
     return piramide, gradientes_piramide(piramide), color
 
 
@@ -107,6 +116,7 @@ def main():
     head_flow = HeadFlowTracker()
     gesture_detector = MotionGestureDetector()
     hand_tracker = HandShapeTracker() if args.detector == "flujo" else None
+    ecualizador = crear_ecualizador()
     piramide_ant = gradientes_ant = None
     referencia_z = DepthReference()
     face_anterior = None
@@ -148,7 +158,7 @@ def main():
                 rotacion = calcular_rotacion_cabeza(face_data.matriz)
 
             if args.detector == "flujo":
-                piramide, gradientes, color = preparar_piramide(frame)
+                piramide, gradientes, color = preparar_piramide(frame, ecualizador)
                 alto_t, ancho_t = piramide[0].shape
 
                 flujo = None

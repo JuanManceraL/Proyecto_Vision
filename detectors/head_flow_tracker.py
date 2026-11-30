@@ -32,7 +32,8 @@ class HeadFlowTracker:
         min_puntos: int = config.MIN_PUNTOS,
         intervalo_resiembra: int = config.INTERVALO_RESIEMBRA,
         umbral_ida_vuelta: float = config.UMBRAL_IDA_VUELTA_PX,
-        umbral_piel: float = config.UMBRAL_PIEL
+        umbral_piel: float = config.UMBRAL_PIEL,
+        adaptacion_piel: float = config.ADAPTACION_PIEL
     ):
         self.radio = radio
         self.iteraciones = iteraciones
@@ -41,6 +42,7 @@ class HeadFlowTracker:
         self.intervalo_resiembra = intervalo_resiembra
         self.umbral_ida_vuelta = umbral_ida_vuelta
         self.skin_model = SkinModel(umbral_piel)
+        self.adaptacion_piel = adaptacion_piel
         self.activo = False
         self.puntos = np.zeros((0, 2), dtype=np.float32)
 
@@ -52,8 +54,7 @@ class HeadFlowTracker:
         self.escala = 1.0
         self.velocidad = 0j
 
-        # Color de piel aprendido en mejillas y nariz, sin pelo ni fondo
-        zona = color[int(y0 + 0.45 * alto):int(y0 + 0.75 * alto), int(x0 + 0.3 * ancho):int(x0 + 0.7 * ancho)]
+        zona = self._zona_piel(color, caja_px)
         if zona.size == 0:
             return False
         self.skin_model.fit(bgr_a_ycrcb(zona))
@@ -61,6 +62,14 @@ class HeadFlowTracker:
         self._fijar_semilla(self._sembrar(gris, color))
         self.activo = len(self.puntos) >= self.min_puntos
         return self.activo
+
+    @staticmethod
+    def _zona_piel(color: np.ndarray, caja_px) -> np.ndarray:
+        # Mejillas y nariz, sin pelo ni fondo
+        x0, y0, x1, y1 = caja_px
+        ancho, alto = x1 - x0, y1 - y0
+        return color[max(int(y0 + 0.45 * alto), 0):max(int(y0 + 0.75 * alto), 0),
+                     max(int(x0 + 0.3 * ancho), 0):max(int(x0 + 0.7 * ancho), 0)]
 
     def _fijar_semilla(self, puntos: np.ndarray):
         # La pose se estima contra la semilla, no frame a frame, para no acumular error
@@ -135,6 +144,10 @@ class HeadFlowTracker:
 
         self.frames_desde_siembra += 1
         if self.frames_desde_siembra >= self.intervalo_resiembra or len(self.puntos) < self.n_sembrados // 2:
+            if self.adaptacion_piel > 0:
+                zona = self._zona_piel(color, self.caja_actual())
+                if zona.size:
+                    self.skin_model.update(bgr_a_ycrcb(zona), self.adaptacion_piel, config.UMBRAL_ADAPTACION_PIEL)
             nuevos_puntos = self._sembrar(piramide[0], color)
             if len(nuevos_puntos) >= self.min_puntos:
                 self._fijar_semilla(nuevos_puntos)

@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
-from main import preparar_piramide
+from main import crear_ecualizador, preparar_piramide
 from detectors.head_pose_detector import HeadPoseTracker
 from detectors.head_flow_tracker import HeadFlowTracker
 from detectors.hand_shape_detector import HandShapeTracker
@@ -21,6 +21,7 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool =
     pose_tracker = HeadPoseTracker(asincrono=config.MEDIAPIPE_ASINCRONO, intervalo=config.INTERVALO_MEDIAPIPE)
     head_flow, gestos = HeadFlowTracker(), MotionGestureDetector()
     hand_tracker = HandShapeTracker() if con_manos else None
+    ecualizador = crear_ecualizador()
     piramide_ant = gradientes_ant = None
     tiempos = {"lectura": [], "mediapipe": [], "piramide": [], "cabeza": [], "manos": [], "gestos": [], "total": []}
 
@@ -37,7 +38,7 @@ def medir(video: str = "vid_manos.mp4", max_frames: int = 300, con_manos: bool =
         tiempos["mediapipe"].append(time.perf_counter() - t)
 
         t = time.perf_counter()
-        piramide, gradientes, color = preparar_piramide(frame)
+        piramide, gradientes, color = preparar_piramide(frame, ecualizador)
         tiempos["piramide"].append(time.perf_counter() - t)
         alto_t, ancho_t = piramide[0].shape
 

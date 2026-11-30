@@ -13,6 +13,7 @@ from vision.piramide import piramide_gaussiana, reducir
 from vision.caracteristicas import detectar_esquinas
 from vision.flujo_optico import lucas_kanade_piramidal
 from vision.segmentacion import bgr_a_ycrcb
+from vision.ecualizacion import clahe
 
 def cronometrar(funcion, repeticiones=10):
     inicio = time.perf_counter()
@@ -70,6 +71,12 @@ def main():
     esquinas_cv = esquinas_cv.reshape(-1, 2)
     d = np.sqrt(((esquinas[:, None] - esquinas_cv[None]) ** 2).sum(-1)).min(1)
     fila("Esquinas de Harris", f"{100 * np.mean(d <= 2):.0f}% a <=2 px de OpenCV", t1, t2)
+
+    # CLAHE sobre la imagen de trabajo oscurecida, como con poca luz
+    oscura = np.round(pequena * 0.3)
+    e, t1 = cronometrar(lambda: clahe(oscura, 2.0, (8, 8)))
+    e_cv, t2 = cronometrar(lambda: cv2.createCLAHE(2.0, (8, 8)).apply(oscura.astype(np.uint8)))
+    fila("CLAHE (ecualización local)", f"máx {np.abs(e - e_cv).max():.2f} niveles (redondeo)", t1, t2)
 
     # Lucas-Kanade piramidal entre frames consecutivos
     p0 = piramide_gaussiana(gris, 3)[2]

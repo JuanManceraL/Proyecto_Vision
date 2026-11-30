@@ -4,6 +4,7 @@ Todos los parámetros que antes estaban fijos en el código viven aquí.
 Las rutas se resuelven respecto a la raíz del proyecto, así que funcionan
 igual en Linux, macOS y Windows sin importar desde dónde se ejecute.
 """
+import json
 from pathlib import Path
 
 # --- Rutas -------------------------------------------------------------------
@@ -45,6 +46,12 @@ DIAMETRO_IRIS_CM = 1.17       # Casi constante entre personas adultas
 # Referencia absoluta de Z en modo flujo: "iris" (diámetro del iris) o "matriz" (pose 3D)
 REFERENCIA_Z = "matriz"
 MUESTRAS_Z = 30               # Medidas de Face Landmarker que se combinan con la mediana
+# db_Validacion/calibrar_camara.py guarda aquí el FOV medido y la referencia de Z más fiel; si existe, manda
+ARCHIVO_CALIBRACION = BASE_DIR / "calibracion_camara.json"
+if ARCHIVO_CALIBRACION.exists():
+    _calibracion = json.loads(ARCHIVO_CALIBRACION.read_text())
+    FOV_H_GRADOS = _calibracion["fov_h_grados"]
+    REFERENCIA_Z = _calibracion["referencia_z"]
 
 # --- Suavizado (filtro de Kalman de velocidad constante) ----------------------------
 SUAVIZADO = True
@@ -67,6 +74,16 @@ CALIDAD_HARRIS = 0.001
 DISTANCIA_MIN_ESQUINAS = 3.0
 INTERVALO_RESIEMBRA = 15      # Frames entre detecciones de esquinas
 UMBRAL_PIEL = 3.0             # Distancia de Mahalanobis máxima en (Cr, Cb)
+# El modelo de piel se reajusta en cada resiembra con la piel de la cara, para seguir cambios lentos de luz
+ADAPTACION_PIEL = 0.2         # Peso de las muestras nuevas (0 = modelo fijo desde la inicialización)
+UMBRAL_ADAPTACION_PIEL = 6.0  # Solo aprende de píxeles a menos de esta distancia del modelo actual
+
+# --- Iluminación (CLAHE sobre la imagen de trabajo) ----------------------------------
+ECUALIZAR = True
+LIMITE_CLAHE = 2.0            # Recorte del histograma: más alto da más contraste y más ruido
+CELDAS_CLAHE = (4, 4)         # Filas, columnas
+ALFA_CLAHE = 0.2              # Peso de las tablas del frame nuevo en el promedio temporal
+MAX_GANANCIA_CLAHE = 4.0      # Ganancia máxima aplicada al color
 
 # --- Gestos por movimiento ------------------------------------------------------
 PASO_REJILLA_GESTOS = 10      # Separación de los puntos de flujo en las ventanas laterales (px de trabajo)

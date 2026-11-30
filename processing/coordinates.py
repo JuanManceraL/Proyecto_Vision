@@ -67,13 +67,15 @@ def calcular_distancia_iris(
     diametro_iris_cm: float = config.DIAMETRO_IRIS_CM
 ) -> float:
     # Pinhole con un objeto de tamaño conocido: z = focal * diámetro real / diámetro en píxeles
+    focal = (ancho_frame / 2.0) / math.tan(math.radians(fov_h_grados / 2.0))
+    return focal * diametro_iris_cm / diametro_iris_px(face, ancho_frame, alto_frame)
+
+def diametro_iris_px(face: HeadPoseData, ancho_frame: int, alto_frame: int) -> float:
     bordes = face.bordes_iris_norm * (ancho_frame, alto_frame)
     horizontal = np.linalg.norm(bordes[:, 0] - bordes[:, 2], axis=1)
     vertical = np.linalg.norm(bordes[:, 1] - bordes[:, 3], axis=1)
     # El mayor diámetro es el que menos se acorta al girar la cabeza o al cerrar el párpado
-    diametro_px = max(float(horizontal.max()), float(vertical.max()), 1.0)
-    focal = (ancho_frame / 2.0) / math.tan(math.radians(fov_h_grados / 2.0))
-    return focal * diametro_iris_cm / diametro_px
+    return max(float(horizontal.max()), float(vertical.max()), 1.0)
 
 class DepthReference:
     # Combina el flujo (relativo, suave) con medidas absolutas de Z (ruidosas): z * escala es constante
